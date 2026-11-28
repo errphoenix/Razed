@@ -24,7 +24,7 @@ use ethel::{
     },
 };
 
-use janus::{context::DeltaTime, input::KeyEvent};
+use janus::{KeyCode::KeyE, context::DeltaTime, input::KeyEvent};
 
 use rendrs::batch::Batch;
 pub use style::*;
@@ -599,17 +599,9 @@ impl InterfaceSystem {
         // keyboard text (todo)
         {}
 
-        // click (only kb), hold, release
+        // click, hold, release
         {
-            const PRESS_KEY: u16 = janus::input::KeyCode::Space as u16;
-            let click = matches!(
-                event,
-                KeyEvent::Keyboard {
-                    code: PRESS_KEY,
-                    release: false,
-                    press_time: 1
-                }
-            );
+            let click = Self::test_click(event);
 
             let press = interact.hovered & click;
             interact.pressed = press;
@@ -647,24 +639,36 @@ impl InterfaceSystem {
         }
     }
 
+    fn test_click(ev: KeyEvent) -> bool {
+        const CLICK_MAIN_BUTTON: u16 = 0; // left mouse btn
+        const CLICK_ALT_KEY: u16 = janus::KeyCode::Space as u16;
+        let click_alt = matches!(
+            ev,
+            KeyEvent::Keyboard {
+                code: CLICK_ALT_KEY,
+                release: true,
+                ..
+            }
+        );
+        let click_main = matches!(
+            ev,
+            KeyEvent::Mouse {
+                code: CLICK_MAIN_BUTTON,
+                release: true,
+                ..
+            }
+        );
+        click_alt || click_main
+    }
+
     pub fn feed_input(
         &mut self,
         events: &[InputEvent],
         scroll_delta: f32,
         delta: DeltaTime,
     ) -> bool {
-        const INTERACT_KEY_KB: u16 = janus::input::KeyCode::Space as u16;
         for &ev in events {
-            if ev.key_and(|ev| {
-                matches!(
-                    ev,
-                    KeyEvent::Keyboard {
-                        code: INTERACT_KEY_KB,
-                        release: true,
-                        ..
-                    }
-                )
-            }) {
+            if ev.key_and(Self::test_click) {
                 self.grabbing = None;
             }
         }
