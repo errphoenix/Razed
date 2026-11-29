@@ -312,6 +312,16 @@ impl From<[f32; 2]> for Point {
         Self::px(value[0], value[1])
     }
 }
+impl From<(Value, Value)> for Point {
+    fn from(value: (Value, Value)) -> Self {
+        Self::new(value.0, value.1)
+    }
+}
+impl From<[Value; 2]> for Point {
+    fn from(value: [Value; 2]) -> Self {
+        Self::new(value[0], value[1])
+    }
+}
 impl<T: From<Value>> From<Point> for Size<T> {
     fn from(value: Point) -> Self {
         Size {
@@ -646,6 +656,7 @@ impl LayoutOptions {
             grid_template_rows: template_rows,
             grid_template_columns: template_columns,
             grid_auto_flow: grid_flow,
+            flex_grow: 0.2,
             ..Default::default()
         }
     }

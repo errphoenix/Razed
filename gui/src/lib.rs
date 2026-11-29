@@ -613,12 +613,12 @@ impl InterfaceSystem {
                 interact.press_time.seconds = 0.0;
             }
 
-            return press;
+            return pressed;
         }
     }
 
     fn process_scroll_input(&mut self, table_index: usize, scroll_delta: f32) {
-        if !self.data.commons.visible[table_index] {
+        if scroll_delta.abs() < 0.01 || !self.data.commons.visible[table_index] {
             return;
         }
 
@@ -738,17 +738,7 @@ impl InterfaceSystem {
         let position_x = position.x + offset_x;
         let position_y = position.y + offset_y;
         let min = glam::vec2(position_x, position_y);
-        let mut max = glam::vec2(position_x + size.width, position_y + size.height);
-
-        // correct axis if slider is vertical
-        if let ComponentKind::Slider(slider_id) = self.data.commons.archetype[did.as_index()] {
-            let sdid = self.data.sliders.solve_indirect(slider_id).unwrap();
-            if self.data.sliders.vertical[sdid.as_index()] {
-                let mut size = max - min;
-                std::mem::swap(&mut size.x, &mut size.y);
-                max = min + size;
-            }
-        }
+        let max = glam::vec2(position_x + size.width, position_y + size.height);
 
         *fb_anchor = glam::vec2(position_x, position_y);
         *fb_bounds = Box2d { min, max };

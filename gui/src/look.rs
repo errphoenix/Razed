@@ -130,7 +130,7 @@ impl Look {
             text_scaling: 1.0,
 
             checkbox_border: rgb!(0x0),
-            checkbox_border_width: 2.0,
+            checkbox_border_width: 3.0,
             checkbox_background: rgb!(0xaaaaaa),
             checkbox_background_hover: rgb!(0x80808a),
             checkbox_check: rgb!(0x32dc24),

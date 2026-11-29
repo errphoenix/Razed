@@ -343,10 +343,22 @@ impl InterfaceAggregator<'_> {
         const TRACK_THICKNESS: f32 = 0.1; //10% of cross axis
 
         let bounds_size = bounds.size();
-        let knob_size = (bounds_size * cross_axis).max_element() * 0.35;
-        let track_size = (bounds_size * knob_axis) + (cross_axis * knob_size * TRACK_THICKNESS);
-        let oriented_value = if is_vertical { 1.0 - value } else { value };
-        let knob_posx = ((bounds_size * knob_axis).max_element() - knob_size) * oriented_value;
+
+        let (track_size, knob_posx, knob_size) = if is_vertical {
+            let knob_size = bounds_size.x * 0.5;
+            (
+                glam::vec2(bounds_size.x * TRACK_THICKNESS, bounds_size.y),
+                (bounds_size.y - knob_size) * (1.0 - value),
+                knob_size,
+            )
+        } else {
+            let knob_size = bounds_size.y * 0.5;
+            (
+                glam::vec2(bounds_size.x, bounds_size.y * TRACK_THICKNESS),
+                (bounds_size.x - knob_size) * value,
+                knob_size,
+            )
+        };
 
         out.push(InterfaceObject {
             position: bounds.min + (knob_size * 0.5 * cross_axis),

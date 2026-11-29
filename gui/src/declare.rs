@@ -3,8 +3,9 @@ use std::fmt::Debug;
 use ethel::Resolution;
 
 use crate::{
-    CommonWidgetOptions, ComponentKind, HasOptions, InterfaceSystem, LayoutOptions, LayoutPosition,
-    Point, Rectangle, Value, WidgetId, look::LookId,
+    CommonWidgetOptions, ComponentKind, ContainerLayout, ContentAlignment, HasOptions,
+    InterfaceSystem, ItemAlignment, LayoutOptions, LayoutPosition, Overflow, Point, Rectangle,
+    Value, WidgetId, Wrap, look::LookId, style::FlexDirection,
 };
 
 pub trait HasUi: Debug {
@@ -203,6 +204,83 @@ impl<T: HasOptions + Debug> UiNode<T> {
 
     pub const fn with_visible(mut self, visible: bool) -> Self {
         self.commons = self.commons.with_visible(visible);
+        self
+    }
+
+    pub const fn with_block_layout(mut self) -> Self {
+        self.commons.layout.container = ContainerLayout::Block;
+        self
+    }
+
+    pub const fn with_flex_row_layout(mut self) -> Self {
+        self.commons.layout.container = ContainerLayout::Flexbox {
+            direction: FlexDirection::Row,
+            wrap: Wrap::Wrap,
+            justify_content: ContentAlignment::Stretch,
+            align_content: ContentAlignment::Stretch,
+            align_items: ItemAlignment::Stretch,
+        };
+        self
+    }
+
+    pub const fn with_flex_column_layout(mut self) -> Self {
+        self.commons.layout.container = ContainerLayout::Flexbox {
+            direction: FlexDirection::Column,
+            wrap: Wrap::Wrap,
+            justify_content: ContentAlignment::Stretch,
+            align_content: ContentAlignment::Stretch,
+            align_items: ItemAlignment::Stretch,
+        };
+        self
+    }
+
+    pub const fn with_flex_justify_content(mut self, alignment: ContentAlignment) -> Self {
+        if let ContainerLayout::Flexbox {
+            justify_content, ..
+        } = &mut self.commons.layout.container
+        {
+            *justify_content = alignment;
+        }
+        self
+    }
+
+    pub const fn with_flex_align_content(mut self, alignment: ContentAlignment) -> Self {
+        if let ContainerLayout::Flexbox { align_content, .. } = &mut self.commons.layout.container {
+            *align_content = alignment;
+        }
+        self
+    }
+
+    pub const fn with_flex_align_items(mut self, alignment: ItemAlignment) -> Self {
+        if let ContainerLayout::Flexbox { align_items, .. } = &mut self.commons.layout.container {
+            *align_items = alignment;
+        }
+        self
+    }
+
+    pub const fn with_justify_self(mut self, alignment: ItemAlignment) -> Self {
+        self.commons.layout.justify_self = alignment;
+        self
+    }
+
+    pub const fn with_align_self(mut self, alignment: ItemAlignment) -> Self {
+        self.commons.layout.align_self = alignment;
+        self
+    }
+
+    pub const fn with_overflow(mut self, overflow: Overflow) -> Self {
+        self.commons.layout.overflow_x = overflow;
+        self.commons.layout.overflow_y = overflow;
+        self
+    }
+
+    pub const fn with_overflow_x(mut self, overflow: Overflow) -> Self {
+        self.commons.layout.overflow_x = overflow;
+        self
+    }
+
+    pub const fn with_overflow_y(mut self, overflow: Overflow) -> Self {
+        self.commons.layout.overflow_y = overflow;
         self
     }
 
