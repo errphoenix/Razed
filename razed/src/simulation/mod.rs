@@ -516,16 +516,30 @@ impl ethel::StateHandler<FrameDataBuffers, RenderGroup> for State {
                 .register(simul_frame_time_millis, now);
         }
 
-        self.update_environment();
-        self.ui_system.poll_environment_changes();
-        self.ui_update_layout();
-        let ui_consume_input = self.ui_process_input(input.cursor(), input.mouse_wheel(), delta);
-        self.ui_system.process_widget_states(delta);
+        // interface updates
+        let ui_consume_input = {
+            self.update_environment();
+            self.ui_system.poll_environment_changes();
 
-        if let Some(re_ev) = self.ui_system.process_floating(input.cursor()) {
-            self.ui_system.rebind_layout(re_ev);
-            self.ui_system.evaluate_layout_node(re_ev, true);
-        }
+            self.ui_update_layout();
+
+            let ui_consume_input = self.ui_system.feed_input(
+                &self.local_keyev_buf,
+                input.cursor(),
+                input.keys(),
+                input.mouse_wheel(),
+                delta,
+            );
+
+            self.ui_system.process_widget_states();
+
+            if let Some(re_ev) = self.ui_system.process_floating(input.cursor()) {
+                self.ui_system.rebind_layout(re_ev);
+                self.ui_system.evaluate_layout_node(re_ev, true);
+            }
+
+            ui_consume_input
+        };
 
         let vp_prev = view_point.get();
         screen.sync().unwrap();
@@ -821,19 +835,6 @@ impl State {
         self.ui_system.invalidate_text_changes();
         self.ui_system.evaluate_layout(false);
         self.ui_system.synchronise_layout();
-    }
-
-    pub fn ui_process_input(
-        &mut self,
-        cursor: &Cursor,
-        scroll_delta: f32,
-        delta: DeltaTime,
-    ) -> bool {
-        let x = cursor.x_f32();
-        let y = cursor.y_f32();
-        self.ui_system.process_hover_events(x, y, delta);
-        self.ui_system
-            .feed_input(&self.local_keyev_buf, scroll_delta, delta)
     }
 
     pub fn ui_composite_batches(&mut self) {

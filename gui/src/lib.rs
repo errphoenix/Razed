@@ -24,7 +24,7 @@ use ethel::{
     },
 };
 
-use janus::{KeyCode::KeyE, context::DeltaTime, input::KeyEvent};
+use janus::{Cursor, context::DeltaTime, input::Keys};
 
 use rendrs::batch::Batch;
 pub use style::*;
@@ -40,6 +40,9 @@ use crate::{
 
 pub use crate::env::*;
 pub use crate::widget::*;
+
+const CLICK_MAIN_BUTTON: janus::MouseButton = janus::MouseButton::Left;
+const CLICK_ALT_KEY: janus::KeyCode = janus::KeyCode::Space;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct TaffyNodeId(pub(crate) NodeId);
@@ -452,8 +455,7 @@ impl InterfaceSystem {
         }
     }
 
-    pub fn process_widget_states(&mut self, delta: DeltaTime) {
-        let delta = delta.as_f32();
+    pub fn process_widget_states(&mut self) {
         let count = self.data.commons.len();
 
         let button_callbacks = &self.data.buttons.callback;
@@ -493,26 +495,20 @@ impl InterfaceSystem {
                     let callback = slider_callbacks[direct.as_index()];
                     let value = &mut self.data.sliders.value_cache[direct.as_index()];
 
-                    match callback {
-                        InteractableCallback::None => {}
-                        InteractableCallback::Once(cb) => {
-                            // only call once slider is released
-                            // note: this fails if slider has a sync_handle
-                            if !interact.pressed && interact.press_time.frames != 0 {
+                    // fixme: maybe add a dedicated flag for scroll input
+                    if interact.hovered {
+                        match callback {
+                            InteractableCallback::None => {}
+                            InteractableCallback::Once(cb)
+                            | InteractableCallback::Repeating(cb) => {
                                 cb(&mut self.environment, value)
                             }
-                        }
-                        InteractableCallback::Repeating(cb) => {
-                            // call contiuously as slider changes
-                            if interact.pressed {
-                                cb(&mut self.environment, value)
+                            InteractableCallback::OnceWithData { op, mut data } => {
+                                op(&mut self.environment, value, &mut data)
                             }
-                        }
-                        InteractableCallback::OnceWithData { op, mut data } => {
-                            op(&mut self.environment, value, &mut data)
-                        }
-                        InteractableCallback::RepeatingWithData { op, mut data } => {
-                            op(&mut self.environment, value, &mut data)
+                            InteractableCallback::RepeatingWithData { op, mut data } => {
+                                op(&mut self.environment, value, &mut data)
+                            }
                         }
                     }
                 }
@@ -549,33 +545,18 @@ impl InterfaceSystem {
 
                 _ => {}
             }
-
-            let interact = &mut self.data.commons.interaction_data[i];
-            if interact.pressed {
-                interact.press_time.frames += 1;
-                interact.press_time.seconds += delta;
-            } else {
-                interact.press_time.frames = 0;
-                interact.press_time.seconds = 0.0;
-            }
-            if interact.hovered {
-                interact.hover_time.frames += 1;
-                interact.hover_time.seconds += delta;
-            } else {
-                interact.hover_time.frames = 0;
-                interact.hover_time.seconds = 0.0;
-                interact.pressed = false;
-            }
         }
     }
 
-    pub fn process_hover_events(&mut self, x: f32, y: f32, delta: DeltaTime) {
+    fn process_hover_events(&mut self, cursor: &Cursor, delta: DeltaTime) {
         let delta = delta.as_f32();
 
         let count = self.data.commons.len();
         let visible = &self.data.commons.visible;
         let bounds = &self.data.commons.feedback_bounds;
         let interacts = &mut self.data.commons.interaction_data;
+
+        let (x, y) = (cursor.x_f32(), cursor.y_f32());
 
         for i in (1..count).rev() {
             let bounds = bounds[i];
@@ -592,20 +573,72 @@ impl InterfaceSystem {
         }
     }
 
-    fn process_key_input(&mut self, table_index: usize, event: KeyEvent, delta: DeltaTime) -> bool {
-        let delta = delta.as_f32();
+    /// Returns `true` if `event` was captured by widget, i.e. should not propagate to others
+    fn process_widget_input(
+        &mut self,
+        table_index: usize,
+        cursor: &Cursor,
+        keys: &Keys,
+        delta: DeltaTime,
+    ) -> bool {
         let interact = &mut self.data.commons.interaction_data[table_index];
+
+        if interact.pressed {
+            match self.data.commons.archetype[table_index] {
+                ComponentKind::Slider(id) => {
+                    // scrolling on slider sets it in 'pressed' state if press time is 0
+                    // avoid handling cursor if slider is pressed because of scroll
+                    if interact.press_time.frames != 0 {
+                        if let Some(did) = self.data.sliders.solve_indirect(id) {
+                            let bounds = self.data.commons.feedback_bounds[table_index];
+                            let anchor = bounds.min;
+                            let x = cursor.x_f32() - anchor.x;
+                            let y = cursor.y_f32() - anchor.y;
+
+                            let vertical = self.data.sliders.vertical[did.as_index()];
+                            let value = &mut self.data.sliders.value_cache[did.as_index()];
+
+                            let span = if vertical {
+                                bounds.max.y - bounds.min.y
+                            } else {
+                                bounds.max.x - bounds.min.x
+                            };
+                            let cursor_norm = if vertical { 1.0 - (y / span) } else { x / span };
+
+                            // gradually move knob towards cursor
+                            // speed based on distance
+                            const KNOB_SPEED: f32 = 0.1;
+                            let cursor_distance = cursor_norm - *value;
+                            *value += cursor_distance * KNOB_SPEED;
+
+                            // todo: double click to snap knob to cursor
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        Self::update_key_logic(interact, table_index, keys, delta)
+    }
+
+    fn update_key_logic(
+        interact: &mut InteractionData,
+        _table_index: usize,
+        state: &Keys,
+        delta: DeltaTime,
+    ) -> bool {
+        let delta = delta.as_f32();
 
         // keyboard text (todo)
         {}
 
         // click, hold, release
         {
-            let click = Self::test_click(event);
-
-            let press = interact.hovered & click;
-            interact.pressed = press;
-            if press {
+            let down = state.mouse_down(CLICK_MAIN_BUTTON) || state.key_down(CLICK_ALT_KEY);
+            let pressed = interact.hovered & down;
+            interact.pressed = pressed;
+            if pressed {
                 interact.press_time.frames += 1;
                 interact.press_time.seconds += delta;
             } else {
@@ -632,58 +665,30 @@ impl InterfaceSystem {
             let vd = self.data.sliders.scroll_step[slider_index] * scroll_delta;
             let v = self.data.sliders.value_cache[slider_index];
             self.data.sliders.value_cache[slider_index] = (v + vd).clamp(0.0, 1.0);
-
-            if interact.press_time.frames == 0 {
-                interact.pressed = true;
-            }
         }
-    }
-
-    fn test_click(ev: KeyEvent) -> bool {
-        const CLICK_MAIN_BUTTON: u16 = 0; // left mouse btn
-        const CLICK_ALT_KEY: u16 = janus::KeyCode::Space as u16;
-        let click_alt = matches!(
-            ev,
-            KeyEvent::Keyboard {
-                code: CLICK_ALT_KEY,
-                release: true,
-                ..
-            }
-        );
-        let click_main = matches!(
-            ev,
-            KeyEvent::Mouse {
-                code: CLICK_MAIN_BUTTON,
-                release: true,
-                ..
-            }
-        );
-        click_alt || click_main
     }
 
     pub fn feed_input(
         &mut self,
-        events: &[InputEvent],
+        _new_events: &[InputEvent],
+        cursor: &Cursor,
+        keys: &Keys,
         scroll_delta: f32,
         delta: DeltaTime,
     ) -> bool {
-        for &ev in events {
-            if ev.key_and(Self::test_click) {
-                self.grabbing = None;
-            }
+        self.process_hover_events(cursor, delta);
+
+        if keys.mouse_released(CLICK_MAIN_BUTTON) || keys.key_released(CLICK_ALT_KEY) {
+            self.grabbing = None;
         }
 
         let mut consumed = false;
-
         let count = self.data.commons.len();
+
         // start at 2 to skip null node at 0 and root node at 1
         for i in (2..count).rev() {
-            for event in events {
-                if let Some(event) = event.key() {
-                    if self.process_key_input(i, event, delta) {
-                        consumed = true;
-                    }
-                }
+            if self.process_widget_input(i, cursor, keys, delta) {
+                consumed = true;
             }
             self.process_scroll_input(i, scroll_delta);
         }
