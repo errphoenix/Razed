@@ -2,8 +2,8 @@ use ethel::{Column, IndirectIndex, Resolution};
 use janus::Cursor;
 
 use crate::{
-    Box2d, CommonWidgetOptions, ComponentKind, ElementOptions, HasOptions, InterfaceSystem,
-    LayoutPosition, Value, WidgetError, WidgetId,
+    Box2d, CommonWidgetOptions, ComponentKind, ElementOptions, GrabState, HasOptions,
+    InterfaceSystem, LayoutPosition, Value, WidgetError, WidgetId,
     declare::{UiNodeStack, UiPanel},
 };
 
@@ -99,7 +99,7 @@ impl InterfaceSystem {
 
                 match float_state[fdid] {
                     FloatState::Idle => {
-                        if interact.pressed && self.grabbing.is_none() {
+                        if interact.pressed && self.grab.is_none() {
                             let bounds = {
                                 let p_bounds = self.data.commons.feedback_bounds[root.as_index()];
                                 let (min, max) = (p_bounds.min, p_bounds.max);
@@ -118,15 +118,13 @@ impl InterfaceSystem {
                             };
 
                             if bounds.contains(x, y) {
-                                self.grabbing = Some(float_id);
+                                self.grab = GrabState::Panel(float_id);
                                 float_state[fdid] = FloatState::Active;
                             }
                         }
                     }
                     FloatState::Active => {
-                        if let Some(grab_id) = self.grabbing
-                            && grab_id == float_id
-                        {
+                        if self.grab.panel() == Some(float_id) {
                             float_offset[fdid] += glam::vec2(dx, dy);
                         } else {
                             float_state[fdid] = FloatState::Released;

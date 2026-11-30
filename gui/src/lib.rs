@@ -202,6 +202,55 @@ impl InterfaceData {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum GrabState {
+    #[default]
+    None,
+    /// `IndirectIndex` to floating table
+    Panel(IndirectIndex),
+    /// `IndirectIndex` to sliders table
+    Knob(IndirectIndex),
+}
+impl GrabState {
+    pub const fn id(&self) -> Option<IndirectIndex> {
+        match self {
+            GrabState::None => None,
+            GrabState::Panel(id) => Some(*id),
+            GrabState::Knob(id) => Some(*id),
+        }
+    }
+
+    pub const fn is_any(&self) -> bool {
+        !self.is_none()
+    }
+
+    pub const fn is_none(&self) -> bool {
+        matches!(self, GrabState::None)
+    }
+
+    pub const fn is_panel(&self) -> bool {
+        matches!(self, GrabState::Panel(_))
+    }
+
+    pub const fn is_knob(&self) -> bool {
+        matches!(self, GrabState::Knob(_))
+    }
+
+    pub const fn panel(&self) -> Option<IndirectIndex> {
+        match self {
+            GrabState::Panel(id) => Some(*id),
+            _ => None,
+        }
+    }
+
+    pub const fn knob(&self) -> Option<IndirectIndex> {
+        match self {
+            GrabState::Knob(id) => Some(*id),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct InterfaceSystem {
     layout: TaffyTree<WidgetId>,
@@ -226,10 +275,10 @@ pub struct InterfaceSystem {
     /// change, which is expensive
     text_dynamic_list: Vec<WidgetId>,
 
-    /// if cursor is currently grabbing a floating panel
+    /// if cursor is currently grabbing a floating panel or
+    /// a slider's knob
     /// other cursor events should be ignored if true
-    /// indirect into 'floating' table
-    grabbing: Option<IndirectIndex>,
+    grab: GrabState,
 
     looks_manager: LooksManager,
 }
@@ -289,7 +338,7 @@ impl InterfaceSystem {
             environment,
             text_resolve_buf: String::new(),
             text_dynamic_list: Vec::new(),
-            grabbing: None,
+            grab: GrabState::None,
             looks_manager: LooksManager::default(),
         }
     }
@@ -307,12 +356,11 @@ impl InterfaceSystem {
     }
 
     pub const fn is_grabbing(&self) -> bool {
-        self.grabbing.is_some()
+        self.grab.is_any()
     }
 
-    /// Indirect into 'floating' table
-    pub const fn grabbing(&self) -> Option<IndirectIndex> {
-        self.grabbing
+    pub const fn grab_state(&self) -> GrabState {
+        self.grab
     }
 
     pub const fn looks(&self) -> &LooksManager {
@@ -461,9 +509,12 @@ impl InterfaceSystem {
         let button_callbacks = &self.data.buttons.callback;
         let slider_callbacks = &self.data.sliders.callback;
 
-        for i in (1..count).rev() {
+        'wd: for i in (1..count).rev() {
             match self.data.commons.archetype[i] {
                 ComponentKind::Button { handle, .. } => {
+                    if self.grab.is_any() {
+                        continue 'wd;
+                    }
                     let interact = &mut self.data.commons.interaction_data[i];
                     if interact.pressed {
                         let direct = self.data.buttons.solve_indirect(handle).unwrap();
@@ -495,8 +546,7 @@ impl InterfaceSystem {
                     let callback = slider_callbacks[direct.as_index()];
                     let value = &mut self.data.sliders.value_cache[direct.as_index()];
 
-                    // fixme: maybe add a dedicated flag for scroll input
-                    if interact.hovered {
+                    if interact.hovered || self.grab.knob() == Some(handle) {
                         match callback {
                             InteractableCallback::None => {}
                             InteractableCallback::Once(cb)
@@ -513,6 +563,9 @@ impl InterfaceSystem {
                     }
                 }
                 ComponentKind::Checkbox(handle) => {
+                    if self.grab.is_any() {
+                        continue 'wd;
+                    }
                     let interact = &mut self.data.commons.interaction_data[i];
                     let direct = self.data.checkboxes.solve_indirect(handle).unwrap();
                     let value = &mut self.data.checkboxes.value[direct.as_index()];
@@ -528,6 +581,9 @@ impl InterfaceSystem {
                     extended_menu,
                     ..
                 } => {
+                    if self.grab.is_any() {
+                        continue 'wd;
+                    }
                     let interact = &mut self.data.commons.interaction_data[i];
                     let direct = self.data.dropdowns.solve_indirect(handle).unwrap();
                     let is_open = &mut self.data.dropdowns.open[direct.as_index()];
@@ -583,39 +639,43 @@ impl InterfaceSystem {
     ) -> bool {
         let interact = &mut self.data.commons.interaction_data[table_index];
 
-        if interact.pressed {
-            match self.data.commons.archetype[table_index] {
-                ComponentKind::Slider(id) => {
-                    // scrolling on slider sets it in 'pressed' state if press time is 0
-                    // avoid handling cursor if slider is pressed because of scroll
-                    if interact.press_time.frames != 0 {
-                        if let Some(did) = self.data.sliders.solve_indirect(id) {
-                            let bounds = self.data.commons.feedback_bounds[table_index];
-                            let anchor = bounds.min;
-                            let x = cursor.x_f32() - anchor.x;
-                            let y = cursor.y_f32() - anchor.y;
+        if let ComponentKind::Slider(id) = self.data.commons.archetype[table_index]
+            && ((interact.pressed && self.grab.is_none()) || self.grab.knob() == Some(id))
+        {
+            if interact.pressed {
+                self.grab = GrabState::Knob(id);
+            }
 
-                            let vertical = self.data.sliders.vertical[did.as_index()];
-                            let value = &mut self.data.sliders.value_cache[did.as_index()];
+            // scrolling on slider sets it in 'pressed' state if press time is 0
+            // avoid handling cursor if slider is pressed because of scroll
+            // if interact.press_time.frames != 0 {
+            if let Some(did) = self.data.sliders.solve_indirect(id) {
+                let bounds = self.data.commons.feedback_bounds[table_index];
+                let anchor = bounds.min;
+                let x = cursor.x_f32() - anchor.x;
+                let y = cursor.y_f32() - anchor.y;
 
-                            let span = if vertical {
-                                bounds.max.y - bounds.min.y
-                            } else {
-                                bounds.max.x - bounds.min.x
-                            };
-                            let cursor_norm = if vertical { 1.0 - (y / span) } else { x / span };
+                let vertical = self.data.sliders.vertical[did.as_index()];
+                let value = &mut self.data.sliders.value_cache[did.as_index()];
 
-                            // gradually move knob towards cursor
-                            // speed based on distance
-                            const KNOB_SPEED: f32 = 0.1;
-                            let cursor_distance = cursor_norm - *value;
-                            *value += cursor_distance * KNOB_SPEED;
+                let span = if vertical {
+                    bounds.max.y - bounds.min.y
+                } else {
+                    bounds.max.x - bounds.min.x
+                };
+                let cursor_norm = if vertical {
+                    1.0 - (y / span).clamp(0.0, 1.0)
+                } else {
+                    (x / span).clamp(0.0, 1.0)
+                };
 
-                            // todo: double click to snap knob to cursor
-                        }
-                    }
-                }
-                _ => {}
+                // gradually move knob towards cursor
+                // speed based on distance
+                const KNOB_SPEED: f32 = 0.1;
+                let cursor_distance = cursor_norm - *value;
+                *value += cursor_distance * KNOB_SPEED;
+
+                // todo: double click to snap knob to cursor
             }
         }
 
@@ -678,10 +738,6 @@ impl InterfaceSystem {
     ) -> bool {
         self.process_hover_events(cursor, delta);
 
-        if keys.mouse_released(CLICK_MAIN_BUTTON) || keys.key_released(CLICK_ALT_KEY) {
-            self.grabbing = None;
-        }
-
         let mut consumed = false;
         let count = self.data.commons.len();
 
@@ -691,6 +747,10 @@ impl InterfaceSystem {
                 consumed = true;
             }
             self.process_scroll_input(i, scroll_delta);
+        }
+
+        if keys.mouse_released(CLICK_MAIN_BUTTON) || keys.key_released(CLICK_ALT_KEY) {
+            self.grab = GrabState::None;
         }
 
         consumed

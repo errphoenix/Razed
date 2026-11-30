@@ -1,4 +1,4 @@
-use gui::{button_callback, declare::UiPanel, slider_callback, text_contents};
+use gui::{declare::UiPanel, look::LookId, slider_callback, text_contents};
 
 pub mod damage;
 pub mod ground;
@@ -19,26 +19,33 @@ pub fn root(system: &mut InterfaceSystem, root: WidgetId, resolution: Resolution
         .with_size((420.0, 280.0))
         .with_padding(crate::ui::DEV_PANEL_PADDING)
         .builder(|mut stack, props| {
-            stack.button(|button| {
-                button.builder(|_, props| {
-                    props
-                        .with_label_literal("Toggle V-Sync")
-                        .with_callback(button_callback!(toggle PROP_ID_DISPLAY_VSYNC))
-                })
-            });
-            stack.button(|button| {
-                button.builder(|_, props| {
-                    props
-                        .with_label_literal("Toggle Lattice Viz")
-                        .with_callback(button_callback!(toggle PROP_ID_DBG_DRAW_LATTICE))
-                })
-            });
-            stack.button(|button| {
-                button.builder(|_, props| {
-                    props
-                        .with_label_literal("Toggle Cage Viz")
-                        .with_callback(button_callback!(toggle PROP_ID_DBG_DRAW_CAGE))
-                })
+            stack.panel(|pane_toggles| {
+                pane_toggles
+                    .with_look(LookId::ZEROED)
+                    .with_flex_row_layout()
+                    .builder(|mut stack, props| {
+                        stack.panel(|pane_labels| {
+                            pane_labels
+                                .with_look(LookId::ZEROED)
+                                .builder(|mut stack, props| {
+                                    stack.text_literal("V-Sync");
+                                    stack.text_literal("See Lattice");
+                                    stack.text_literal("See Deform Grid");
+                                    props
+                                })
+                        });
+                        stack.panel(|pane_boxes| {
+                            pane_boxes
+                                .with_look(LookId::ZEROED)
+                                .builder(|mut stack, props| {
+                                    stack.checkbox_synced(PROP_ID_DISPLAY_VSYNC);
+                                    stack.checkbox_synced(PROP_ID_DBG_DRAW_LATTICE);
+                                    stack.checkbox_synced(PROP_ID_DBG_DRAW_CAGE);
+                                    props
+                                })
+                        });
+                        props
+                    })
             });
 
             stack.slider(|slider| {

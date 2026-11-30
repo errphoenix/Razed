@@ -1,7 +1,7 @@
 use ethel::Resolution;
 use gui::{
-    ContentAlignment, EnvValue, FloatGrabArea, InterfaceSystem, Value, WidgetId, declare::UiPanel,
-    look::LookId, slider_callback, text_contents,
+    ContentAlignment, EnvValue, FloatGrabArea, InterfaceSystem, TextOptions, WidgetId,
+    declare::UiPanel, look::LookId, slider_callback, text_contents,
 };
 
 use crate::simulation::settings::{
@@ -13,15 +13,18 @@ pub fn root(system: &mut InterfaceSystem, root: WidgetId, resolution: Resolution
     UiPanel::new(resolution)
         .with_parent(root)
         .with_size((256.0, 480.0))
-        .with_offset((Value::perc(0.8), Value::perc(0.45)))
+        .with_offset((532.0, 512.0))
         .with_padding(crate::ui::DEV_PANEL_PADDING)
         .builder(|mut stack, props| {
             stack.panel(|title_box| {
                 title_box
                     .with_look(LookId::ZEROED)
                     .with_flex_column_layout()
+                    .with_padding((0.0, 26.0))
                     .builder(|mut stack, props| {
-                        stack.text_literal("Damage Options");
+                        stack.text_from_options(
+                            TextOptions::from_literal("Damage Options").with_font_size(28.0),
+                        );
                         props
                     })
             });
