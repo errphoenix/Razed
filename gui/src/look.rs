@@ -5,7 +5,8 @@ use crate::rgb;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct LookId(StringHash);
 impl LookId {
-    pub const DEFAULT: Self = Self(janus::hash_string("gui::__look.default"));
+    pub const STANDARD: Self = Self(janus::hash_string("gui::__look.default"));
+    pub const ZEROED: Self = Self(janus::hash_string("gui::__look.zeroed"));
 
     pub const fn inner(&self) -> StringHash {
         self.0
@@ -13,7 +14,7 @@ impl LookId {
 }
 impl Default for LookId {
     fn default() -> Self {
-        Self::DEFAULT
+        Self::STANDARD
     }
 }
 impl<T> From<T> for LookId
@@ -32,7 +33,8 @@ pub struct LooksManager {
 impl Default for LooksManager {
     fn default() -> Self {
         let mut looks = StringMap::default();
-        looks.insert(LookId::DEFAULT.0, Look::standard());
+        looks.insert(LookId::STANDARD.0, Look::standard());
+        looks.insert(LookId::ZEROED.0, Look::zeroed());
         Self { looks }
     }
 }
@@ -149,6 +151,55 @@ impl Look {
             menu_button_press: rgb!(0x242424),
             menu_button_open: rgb!(0x141414),
             menu_button_symbol: rgb!(0x82abff),
+        }
+    }
+
+    /// All colors are black; opacity is zero where applicable.
+    pub const fn zeroed() -> Self {
+        Self {
+            panel_background: rgb!(0),
+            panel_background_hover: rgb!(0),
+            panel_opacity: 0.0,
+            panel_opacity_hover: 0.0,
+            panel_border_width: 0.0,
+            panel_border: rgb!(0),
+            panel_border_hover: rgb!(0),
+            panel_border_press: rgb!(0),
+
+            button_background: rgb!(0),
+            button_background_hover: rgb!(0),
+            button_background_press: rgb!(0),
+            button_opacity: 0.0,
+            button_opacity_hover: 0.0,
+            button_opacity_press: 0.0,
+            button_border_width: 0.0,
+            button_border: rgb!(0),
+            button_border_hover: rgb!(0),
+            button_border_press: rgb!(0),
+
+            text_color: rgb!(0),
+            text_scaling: 1.0,
+
+            checkbox_border: rgb!(0),
+            checkbox_border_width: 0.0,
+            checkbox_background: rgb!(0),
+            checkbox_background_hover: rgb!(0),
+            checkbox_check: rgb!(0),
+            checkbox_scaling: 1.0,
+
+            slider_knob: rgb!(0),
+            slider_knob_hover: rgb!(0),
+            slider_knob_press: rgb!(0),
+            slider_knob_border_width: 0.0,
+            slider_knob_border_hover: rgb!(0),
+            slider_knob_border_press: rgb!(0),
+            slider_track: rgb!(0),
+
+            menu_button: rgb!(0),
+            menu_button_hover: rgb!(0),
+            menu_button_press: rgb!(0),
+            menu_button_open: rgb!(0),
+            menu_button_symbol: rgb!(0),
         }
     }
 }

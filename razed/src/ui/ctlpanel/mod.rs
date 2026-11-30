@@ -1,6 +1,7 @@
 use gui::{button_callback, declare::UiPanel, slider_callback, text_contents};
 
-pub mod groundctl;
+pub mod damage;
+pub mod ground;
 pub mod profile;
 
 use crate::simulation::settings::{

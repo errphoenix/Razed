@@ -22,7 +22,8 @@ pub fn initialize_default(resolution: Resolution) -> InterfaceSystem {
 
     infopanel::root(&mut system, root, resolution);
     ctlpanel::root(&mut system, root, resolution);
-    ctlpanel::groundctl::root(&mut system, root, resolution);
+    ctlpanel::damage::root(&mut system, root, resolution);
+    ctlpanel::ground::root(&mut system, root, resolution);
     ctlpanel::profile::root(&mut system, root, resolution);
 
     system

@@ -23,8 +23,8 @@ pub enum ShadingMode {
 gui::wrap_property!({
     const DBG_SHADING_MODE: ShadingMode = ShadingMode::StandardPbr;
 
-    #[map(range = ..GfxGamma::MAX)]
-    const GFX_GAMMA: f32 = GfxGamma::to_normalized(2.20);
+    #[map(range = ..3.4)]
+    const GFX_GAMMA: f32 = 2.20f32;
 
     const DBG_SHADING_BIAS_ROUGH: f32 = 0.0;
     const DBG_SHADING_BIAS_METAL: f32 = 0.0;
@@ -38,13 +38,19 @@ gui::wrap_property!({
     const DBG_DRAW_CAGE: bool = false;
     const DBG_DRAW_GROUND: bool = true;
 
-    #[map(range = ..DbgGroundScale::MAX)]
-    const DBG_GROUND_SCALE: f32 = DbgGroundScale::to_normalized(64.0);
-    #[map(range = ..DbgGroundUvScale::MAX)]
-    const DBG_GROUND_UV_SCALE: f32 = DbgGroundUvScale::to_normalized(4.0);
+    #[map(range = ..256.0)]
+    const DBG_GROUND_SCALE: f32 = 64.0f32;
+    #[map(range = ..64.0)]
+    const DBG_GROUND_UV_SCALE: f32 = 4.0f32;
 
     const PROFILER_RUNNING: bool = false;
     const PROFILER_COMMAND: i32 = 0;
+
+    const DAMAGE_TOGGLE: bool = false;
+    #[map(range = ..32.0)]
+    const DAMAGE_RADIUS: f32 = 8.0f32;
+    #[map(range = ..16.0)]
+    const DAMAGE_STRENGTH: f32 = 5.0f32;
 });
 
 #[derive(Clone, Debug, Default)]
@@ -65,20 +71,39 @@ impl DisplaySettings {
 pub struct SimSettings {
     pub running: SimRunning,
     pub speed: SimSpeed,
+    pub damage: DamageSettings,
 }
 impl SimSettings {
     pub fn sync_fetch(&mut self, env: &UiEnv) {
-        let mut a = self.running;
-        let b = &mut self.running;
-        a.0.set(false);
-        b.set(true);
         self.running.sync_fetch(env);
         self.speed.sync_fetch(env);
+        self.damage.sync_fetch(env);
     }
 
     pub fn sync_push(&self, env: &mut UiEnv) {
         self.running.sync_push(env);
         self.speed.sync_push(env);
+        self.damage.sync_push(env);
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct DamageSettings {
+    pub toggle: DamageToggle,
+    pub radius: DamageRadius,
+    pub strength: DamageStrength,
+}
+impl DamageSettings {
+    pub fn sync_fetch(&mut self, env: &UiEnv) {
+        self.toggle.sync_fetch(env);
+        self.radius.sync_fetch(env);
+        self.strength.sync_fetch(env);
+    }
+
+    pub fn sync_push(&self, env: &mut UiEnv) {
+        self.toggle.sync_push(env);
+        self.radius.sync_push(env);
+        self.strength.sync_push(env);
     }
 }
 
@@ -138,87 +163,5 @@ impl RenderSettings {
         self.draw_ground.sync_push(env);
         self.ground_scale.sync_push(env);
         self.ground_uvscale.sync_push(env);
-    }
-}
-
-impl GfxGamma {
-    pub const DEFAULT: f32 = 2.2;
-    pub const MAX: f32 = 3.4;
-    pub const INV_MAX: f32 = 1.0 / Self::MAX;
-    pub const DEFAULT_NORMALIZED: f32 = Self::DEFAULT * Self::INV_MAX;
-
-    /// Maps `value` from normalized [0; 1] range to the effective gamma range.
-    pub const fn map(value: &mut f32) {
-        *value = Self::from_normalized(*value);
-    }
-
-    pub fn to_normalized(value: f32) -> f32 {
-        Self::normalize(Self::new_clamped(value))
-    }
-
-    pub const fn from_normalized(normalized: f32) -> f32 {
-        if normalized < 0f32 {
-            Self::DEFAULT
-        } else {
-            normalized * Self::MAX
-        }
-    }
-
-    pub fn new_clamped(gamma: f32) -> f32 {
-        gamma.clamp(0f32, Self::MAX)
-    }
-
-    pub const fn as_f32(&self) -> f32 {
-        *self.0.get()
-    }
-
-    pub const fn normalize(v: f32) -> f32 {
-        v * Self::INV_MAX
-    }
-}
-
-impl DbgGroundScale {
-    pub const MAX: f32 = 1024f32;
-    pub const DEFAULT: f32 = 64f32;
-    pub const DEFAULT_NORMALIZED: f32 = Self::DEFAULT / Self::MAX;
-    const INV_MAX: f32 = 1f32 / Self::MAX;
-
-    /// Maps `value` from normalized [0; 1] range to the effective ground scale range.
-    pub const fn map(value: &mut f32) {
-        *value = Self::from_normalized(*value);
-    }
-
-    pub fn to_normalized(value: f32) -> f32 {
-        Self::normalize(value)
-    }
-
-    pub const fn from_normalized(normalized: f32) -> f32 {
-        normalized * Self::MAX
-    }
-    pub const fn normalize(scale: f32) -> f32 {
-        scale * Self::INV_MAX
-    }
-}
-
-impl DbgGroundUvScale {
-    pub const MAX: f32 = 64f32;
-    pub const DEFAULT: f32 = 4f32;
-    pub const DEFAULT_NORMALIZED: f32 = Self::DEFAULT / Self::MAX;
-    const INV_MAX: f32 = 1f32 / Self::MAX;
-
-    /// Maps `value` from normalized [0; 1] range to the effective ground uv-scale range.
-    pub const fn map(value: &mut f32) {
-        *value = Self::from_normalized(*value);
-    }
-
-    pub fn to_normalized(value: f32) -> f32 {
-        Self::normalize(value)
-    }
-
-    pub const fn from_normalized(normalized: f32) -> f32 {
-        normalized * Self::MAX
-    }
-    pub const fn normalize(uvscale: f32) -> f32 {
-        uvscale * Self::INV_MAX
     }
 }

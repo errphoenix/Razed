@@ -116,7 +116,6 @@ pub struct State {
 
     phys_forces_reg: ForcesRegistry,
 
-    damage_mode: bool,
     settings: Settings,
     local_overlays: Overlays,
 
@@ -176,7 +175,6 @@ impl Default for State {
             selected_material: 2,
             local_render_stats: RenderStats::default(),
             damage_sys: DamageSystem::new(),
-            damage_mode: false,
             local_overlays: Overlays::default(),
             phys_forces_reg: Default::default(),
             mouse_world_pos: Default::default(),
@@ -618,28 +616,28 @@ impl ethel::StateHandler<FrameDataBuffers, RenderGroup> for State {
         }
 
         self.local_overlays.damage = DamageOverlay::default();
-        if input.keys().key_pressed(crate::input::MISC_DAMAGE_TOGGLE) {
-            self.damage_mode = !self.damage_mode;
-        }
-        if self.damage_mode {
-            const CLOUD_RADIUS: f32 = 8f32;
-            const CLOUD_DAMAGE: f32 = 15.0;
-            const CLOUD_STRENGTH: f32 = 12.0; //MN
 
-            if let Some(position) = self.mouse_world_pos {
-                self.local_overlays.damage = DamageOverlay {
-                    visible: true,
-                    radius: CLOUD_RADIUS,
-                    position,
-                };
-                if input.keys().key_pressed(crate::input::MISC_DAMAGE_SPAWN) {
-                    self.damage_sys.queue_damage(DamageCloud::new(
+        {
+            let settings = &self.settings.sim.damage;
+            if *settings.toggle.get() {
+                let cloud_radius = *settings.radius.get();
+                let cloud_strength = *settings.strength.get();
+
+                if let Some(position) = self.mouse_world_pos {
+                    self.local_overlays.damage = DamageOverlay {
+                        visible: true,
+                        radius: cloud_radius,
                         position,
-                        CLOUD_DAMAGE,
-                        CLOUD_RADIUS,
-                        DamageFalloffModel::Cubic,
-                        CLOUD_STRENGTH,
-                    ));
+                    };
+                    if input.keys().key_pressed(crate::input::MISC_DAMAGE_SPAWN) {
+                        self.damage_sys.queue_damage(DamageCloud::new(
+                            position,
+                            cloud_strength,
+                            cloud_radius,
+                            DamageFalloffModel::Cubic,
+                            cloud_strength,
+                        ));
+                    }
                 }
             }
         }
