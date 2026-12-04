@@ -288,10 +288,8 @@ impl DebrisSystem {
 
         #[cfg(any(feature = "devmode", debug_assertions))]
         if direct.is_none() {
-            tracing::event!(
-                tracing::Level::ERROR,
-                "Tried to delete invalid rubber entity {handle:?}."
-            );
+            tracing::error!("Tried to delete invalid rubber entity {handle:?}.");
+            return;
         }
 
         let direct = direct.unwrap();
@@ -299,10 +297,7 @@ impl DebrisSystem {
 
         #[cfg(any(feature = "devmode", debug_assertions))]
         if volume_id.as_int() == 0 {
-            tracing::event!(
-                tracing::Level::ERROR,
-                "Volume ID for rubber entity {handle:?} is, unexpectedbly, unitialized."
-            );
+            tracing::error!("Volume ID for rubber entity {handle:?} is unitialized.");
             return;
         }
 

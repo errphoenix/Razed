@@ -378,19 +378,18 @@ impl ethel::StateHandler<FrameDataBuffers, RenderGroup> for State {
                 let positions_st = &self.debris.rubber().position_slice()[1..];
                 let rotations_st = &self.debris.rubber().rotation_slice()[1..];
                 let mesh_id_st = &self.debris.rubber().mesh_id_slice()[1..];
-                let offset_stride_1 = (self.debris.data().len() - 1) * size_of::<f32>();
-                let offset_stride_4 = offset_stride_1 * 4;
+                let debris_count_rubber_base = self.debris.data().len() - 1;
 
                 unsafe {
                     debris.blit_position_padded(buf_idx, positions, 0, 4);
-                    debris.blit_position_padded(buf_idx, positions_st, offset_stride_4, 4);
+                    debris.blit_position_padded(buf_idx, positions_st, debris_count_rubber_base, 4);
                 }
 
                 debris.blit_rotation(buf_idx, rotations, 0);
-                debris.blit_rotation(buf_idx, rotations_st, offset_stride_4);
+                debris.blit_rotation(buf_idx, rotations_st, debris_count_rubber_base);
 
                 debris.blit_mesh_id(buf_idx, mesh_id, 0);
-                debris.blit_mesh_id(buf_idx, mesh_id_st, offset_stride_1);
+                debris.blit_mesh_id(buf_idx, mesh_id_st, debris_count_rubber_base);
             }
 
             // lattice debug upload
@@ -666,14 +665,7 @@ impl ethel::StateHandler<FrameDataBuffers, RenderGroup> for State {
 
         self.phys_forces_reg.clear();
 
-        // synchronizes lattice and cage damage to fragments.
-        // after this point, the order of fragment elements must not change;
-        // i.e. there must be no free operations on the fragment table until
-        // after the release_debris_bodies function.
-        self.process_fragment_damage();
-        self.release_debris_bodies();
-        self.delete_disabled_fragments();
-
+        self.cage.poll_deltas();
         self.profiler.capture_duration("debris_sleep", || {
             const SIM_SPEED_LOW_THRESHOLD: f32 = 0.75;
             if *self.settings.sim.running.get()
@@ -683,12 +675,25 @@ impl ethel::StateHandler<FrameDataBuffers, RenderGroup> for State {
                 self.debris.freeze_old_debris(delta);
             }
         });
+
+        // synchronizes lattice and cage damage to fragments.
+        // then, dead fragments are released as new debris entites.
+        // process_fragment_damage and release_debris_bodies must be
+        // called subsequently, as the first writes direct, unstable
+        // indices to a buffer, and the second uses that buffer directly.
+        // no (mutable) operations involving fragments should occur between
+        // these two, as it may make the direct indices invalid.
+        self.process_fragment_damage();
+        self.release_debris_bodies();
+        // dead fragments are deleted after debris is created
+        self.delete_disabled_fragments();
+
         self.profiler.capture_duration("debris_hash", || {
             self.debris.hash_debris();
         });
 
-        self.cage.poll_deltas();
-
+        // split fragments between instanced and dynamic for
+        // rendering based on how "deformed" they currently are
         self.fragment_domains
             .map_domains(self.fragments.data(), &self.cage);
     }
