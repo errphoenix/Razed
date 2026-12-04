@@ -4,7 +4,7 @@ use std::{
 };
 
 use ethel::{
-    Column, DirectIndex, FxLsSpatialHash, IndirectIndex, SpatialHash,
+    Column, DirectIndex, FxLsSpatialHash, IndirectIndex, SpatialHash, Table,
     state::data::hash::ParIterSpatialHash,
 };
 use janus::{
@@ -38,46 +38,45 @@ impl Default for MotionAccumulator {
     }
 }
 
-ethel::table_spec! {
-    struct Debris {
-        // seconds since spawned
-        age: f32;
+#[derive(Clone, Copy, Debug, Default, Table)]
+pub struct Debris {
+    // seconds since spawned
+    pub age: f32,
 
-        position: glam::Vec3;
-        rotation: glam::Quat;
+    pub position: glam::Vec3,
+    pub rotation: glam::Quat,
 
-        velocity: RbVelocity;
+    pub velocity: RbVelocity,
 
-        forces: glam::Vec3;
-        torques: glam::Vec3;
+    pub forces: glam::Vec3,
+    pub torques: glam::Vec3,
 
-        mass: f32;
-        inv_inertia_loc: glam::Mat3;
-        inv_inertia_abs: glam::Mat3;
+    pub mass: f32,
+    pub inv_inertia_loc: glam::Mat3,
+    pub inv_inertia_abs: glam::Mat3,
 
-        volume: physics::Sphere;
+    pub volume: physics::Sphere,
 
-        motion: MotionAccumulator;
+    #[borrowed]
+    pub motion: MotionAccumulator,
 
-        mesh_id: ethel::mesh::Id;
-    }
+    pub mesh_id: ethel::mesh::Id,
 }
 
-ethel::table_spec! {
-    struct Rubber {
-        // seconds since spawned (nanosecond detail)
-        // includes its original age as non-rubber debris
-        age: f32;
+#[derive(Clone, Copy, Debug, Default, Table)]
+pub struct Rubber {
+    // seconds since spawned (nanosecond detail)
+    // includes its original age as non-rubber debris
+    pub age: f32,
 
-        position: glam::Vec3;
-        rotation: glam::Quat;
+    pub position: glam::Vec3,
+    pub rotation: glam::Quat,
 
-        volume: physics::Sphere;
+    pub volume: physics::Sphere,
 
-        mesh_id: ethel::mesh::Id;
+    pub mesh_id: ethel::mesh::Id,
 
-        volume_id: IndirectIndex;
-    }
+    pub volume_id: IndirectIndex,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -178,7 +177,7 @@ const DEBRIS_FREEZE_MOVE_THRESHOLD: f32 = 0.05;
 
 #[derive(Debug)]
 pub struct DebrisSystem {
-    pub(crate) data: DebrisRowTable,
+    pub(crate) data: DebrisTable,
     pub(crate) physics: RigidBodySolver,
     pub(crate) hashed: FxLsSpatialHash<IndirectIndex>,
 
@@ -187,19 +186,19 @@ pub struct DebrisSystem {
     trash_buffer: Vec<IndirectIndex>,
 
     rubber_volume_stage: RubberVolumeStage,
-    rubber: RubberRowTable,
+    rubber: RubberTable,
 }
 
 impl Default for DebrisSystem {
     fn default() -> Self {
         Self {
-            data: DebrisRowTable::default(),
+            data: DebrisTable::default(),
             physics: RigidBodySolver::default(),
             hashed: FxLsSpatialHash::new(super::HASH_RESOLUTION),
 
             trash_buffer: Vec::new(),
             rubber_volume_stage: RubberVolumeStage::default(),
-            rubber: RubberRowTable::default(),
+            rubber: RubberTable::default(),
 
             collision_job: LazyLock::new(|| BufferedRoutine::new(rayon::current_num_threads())),
         }
@@ -212,13 +211,13 @@ impl DebrisSystem {
 
     pub fn with_capacity(capacity: usize) -> Self {
         Self {
-            data: DebrisRowTable::with_capacity(capacity),
+            data: DebrisTable::with_capacity(capacity),
             physics: RigidBodySolver::default(),
             hashed: FxLsSpatialHash::with_capacity(super::HASH_RESOLUTION, capacity),
 
             trash_buffer: Vec::with_capacity(capacity / 2),
             rubber_volume_stage: RubberVolumeStage::new(),
-            rubber: RubberRowTable::with_capacity(capacity / 2),
+            rubber: RubberTable::with_capacity(capacity / 2),
 
             collision_job: LazyLock::new(|| BufferedRoutine::new(rayon::current_num_threads())),
         }
@@ -233,15 +232,15 @@ impl DebrisSystem {
         self.data.len() + self.rubber.len() - 2
     }
 
-    pub fn data(&self) -> &DebrisRowTable {
+    pub fn data(&self) -> &DebrisTable {
         &self.data
     }
 
-    pub fn data_mut(&mut self) -> &mut DebrisRowTable {
+    pub fn data_mut(&mut self) -> &mut DebrisTable {
         &mut self.data
     }
 
-    pub fn rubber(&self) -> &RubberRowTable {
+    pub fn rubber(&self) -> &RubberTable {
         &self.rubber
     }
 
@@ -255,8 +254,8 @@ impl DebrisSystem {
             .targets_body()
             .iter()
             .for_each(|&ForceTarget { force, entity }| {
-                if let Some(fdid) = forces.forces_column().solve_indirect(force)
-                    && let Some(edid) = self.data.solve_indirect(entity)
+                if let Some(fdid) = forces.forces_column().try_solve(force)
+                    && let Some(edid) = self.data.try_solve(entity)
                 {
                     let force = forces.forces()[fdid.as_index()].get();
                     let out_forces = &mut self.data.forces[edid.as_index()];
@@ -285,7 +284,7 @@ impl DebrisSystem {
     }
 
     pub fn delete_rubber(&mut self, handle: IndirectIndex) {
-        let direct = self.rubber.solve_indirect(handle);
+        let direct = self.rubber.try_solve(handle);
 
         #[cfg(any(feature = "devmode", debug_assertions))]
         if direct.is_none() {
@@ -330,7 +329,7 @@ impl DebrisSystem {
         for RubberStaticEntity { data, handle } in self.rubber_volume_stage.drain() {
             let volume_id = self.physics.add_static_volume(data.position, data.volume);
 
-            let direct = self.rubber.solve_indirect(handle).unwrap();
+            let direct = self.rubber.solve(handle);
             self.rubber.volume_id[direct.as_index()] = volume_id;
         }
 
@@ -346,7 +345,7 @@ impl DebrisSystem {
                 .filter_map(|(&cell, bucket)| (!bucket.is_empty()).then(|| cell));
 
             let static_hash = self.physics.static_volumes_hash();
-            let static_data = self.physics.static_volumes_data();
+            let static_data = self.physics.static_volumes();
 
             self.collision_job
                 .dispatch_jobs(par_iter, |WorkBuffers { buffer, result }, cell| {
@@ -359,7 +358,7 @@ impl DebrisSystem {
                         debris.clear();
                         if let Some(bucket) = self.hashed.get(cell) {
                             bucket.iter().for_each(|i| {
-                                let direct = unsafe { self.data.solve_indirect_unchecked(*i) };
+                                let direct = self.data.solve(*i);
                                 let position = positions[direct.as_index()];
                                 let volume = volumes[direct.as_index()];
                                 debris.push(position, volume, direct);
@@ -382,7 +381,7 @@ impl DebrisSystem {
                             rubber.clear();
                             if let Some(bucket) = static_hash.get(cell) {
                                 bucket.iter().for_each(|i| {
-                                    if let Some(direct) = self.rubber.solve_indirect(*i) {
+                                    if let Some(direct) = self.rubber.try_solve(*i) {
                                         let position = static_data.position[direct.as_index()];
                                         let volume = static_data.volume[direct.as_index()];
                                         rubber.push(RubberStaticData { position, volume });
@@ -491,7 +490,7 @@ impl DebrisSystem {
             if debris_id.as_int() == 0 {
                 return;
             }
-            if let Some(direct) = self.data.solve_indirect(debris_id) {
+            if let Some(direct) = self.data.try_solve(debris_id) {
                 let position = self.data.position[direct.as_index()];
                 let rotation = self.data.rotation[direct.as_index()];
                 let volume = self.data.volume[direct.as_index()];
@@ -523,7 +522,7 @@ impl DebrisSystem {
             return;
         }
 
-        if let Some(node) = self.data.solve_indirect(index) {
+        if let Some(node) = self.data.try_solve(index) {
             let mass = self.data.mass[node.as_index()];
             let inertia = self.data.inv_inertia_abs[node.as_index()];
             let out_vel = &mut self.data.velocity[node.as_index()];

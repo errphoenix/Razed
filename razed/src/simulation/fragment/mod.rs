@@ -1,8 +1,7 @@
 pub mod mesh;
 
 use ethel::{
-    Cell, Column, DirectIndex, FxLsSpatialHash, FxSpatialHash, IndirectIndex, SpatialHash,
-    state::data::table::TableView,
+    Cell, Column, DirectIndex, FxLsSpatialHash, FxSpatialHash, IndirectIndex, SpatialHash, Table,
 };
 use glam::Vec4Swizzles;
 use physics::Sphere;
@@ -14,7 +13,7 @@ use crate::{
     simulation::{
         FragmentsSpatialHash,
         cage::CageSystem,
-        lattice::{DamagedNode, NodesRowTableView},
+        lattice::{DamagedNode, LatticeNodeTable},
     },
 };
 
@@ -23,31 +22,30 @@ const MIN_CLUSTER_SIZE: u32 = 3;
 pub const PARENTS_COUNT: usize = 4;
 pub const ANCHORS_COUNT: usize = 8;
 
-ethel::table_spec! {
-    struct Fragments {
-        parents: [IndirectIndex; PARENTS_COUNT];
-        parents_weights: [f32; PARENTS_COUNT];
+#[derive(Clone, Copy, Debug, Default, Table)]
+pub struct Fragment {
+    pub parents: [IndirectIndex; PARENTS_COUNT],
+    pub parents_weights: [f32; PARENTS_COUNT],
 
-        deformation_cage: IndirectIndex;
+    pub deformation_cage: IndirectIndex,
 
-        // bind position at fragment creation
-        // vec4 due to SSBO alignment requirements
-        bind_position: glam::Vec4;
-        real_position: glam::Vec3;
-        sync_rotation: glam::Quat; // from cage
+    // bind position at fragment creation
+    // vec4 due to SSBO alignment requirements
+    pub bind_position: glam::Vec4,
+    pub real_position: glam::Vec3,
+    pub sync_rotation: glam::Quat, // from cage
 
-        // lattice contribution coefficient
-        health_coeff: f32;
-        // debris rigid body mass coefficient
-        mass_coeff: f32;
-        // normalised integrity of fragment [0; 1]
-        integrity: f32;
+    // lattice contribution coefficient
+    pub health_coeff: f32,
+    // debris rigid body mass coefficient
+    pub mass_coeff: f32,
+    // normalised integrity of fragment [0; 1]
+    pub integrity: f32,
 
-        mesh_id: ethel::mesh::Id;
+    pub mesh_id: ethel::mesh::Id,
 
-        held_force: glam::Vec3;
-        volume: Sphere;
-    }
+    pub held_force: glam::Vec3,
+    pub volume: Sphere,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
@@ -78,7 +76,7 @@ impl UninitFragment {
 
 #[derive(Debug)]
 pub struct FragmentSystem {
-    pub(crate) data: FragmentsRowTable,
+    pub(crate) data: FragmentTable,
     pub(crate) hashed: FragmentsSpatialHash,
 
     uninitialised: Vec<UninitFragment>,
@@ -99,7 +97,7 @@ impl Default for FragmentSystem {
 impl FragmentSystem {
     pub fn new() -> Self {
         Self {
-            data: FragmentsRowTable::new(),
+            data: FragmentTable::new(),
             hashed: FxLsSpatialHash::new(super::HASH_RESOLUTION),
             uninitialised: Vec::new(),
             damaged_frame: Vec::new(),
@@ -130,11 +128,11 @@ impl FragmentSystem {
         &mut self.node_map[node.as_index()]
     }
 
-    pub const fn data(&self) -> &FragmentsRowTable {
+    pub const fn data(&self) -> &FragmentTable {
         &self.data
     }
 
-    pub const fn data_mut(&mut self) -> &mut FragmentsRowTable {
+    pub const fn data_mut(&mut self) -> &mut FragmentTable {
         &mut self.data
     }
 
@@ -157,7 +155,7 @@ impl FragmentSystem {
                     continue;
                 }
 
-                if let Some(direct) = self.data.solve_indirect(frag_id) {
+                if let Some(direct) = self.data.try_solve(frag_id) {
                     self.damaged_frame.push((direct, node));
                 }
             }
@@ -271,14 +269,14 @@ impl FragmentSystem {
     pub fn create_deformation_cages(
         &mut self,
         lattice_hash: &FxSpatialHash<IndirectIndex>,
-        lattice: &NodesRowTableView,
+        lattice: &LatticeNodeTable,
         cage: &mut CageSystem,
     ) {
         self.uninitialised.retain(|frag| {
             if let UninitFragmentStage::Unfinished { indirect } = frag.stage {
                 let fragment_world = frag.position;
                 let cage_id = cage.generate_cage(fragment_world, lattice_hash, lattice);
-                let direct = self.data.solve_indirect(indirect).unwrap();
+                let direct = self.data.solve(indirect);
                 self.data.deformation_cage[direct.as_index()] = cage_id;
                 false
             } else {
@@ -291,7 +289,7 @@ impl FragmentSystem {
         self.uninitialised.iter().for_each(|uninit| {
             if let UninitFragmentStage::Unfinished { indirect: id } = uninit.stage {
                 let mesh = uninit.mesh_id;
-                let did = self.data.solve_indirect(id).unwrap();
+                let did = self.data.solve(id);
                 self.data.volume[did.as_index()] = volumes.get(mesh).unwrap_or_default();
             }
         });
@@ -304,7 +302,7 @@ impl FragmentSystem {
     pub fn bind_lattice(
         &mut self,
         lattice_hash: &FxSpatialHash<IndirectIndex>,
-        lattice: &NodesRowTableView,
+        lattice: &LatticeNodeTable,
     ) {
         self.node_map.resize_with(lattice.size(), || Vec::new());
         let mut near_buf = Vec::with_capacity(PARENTS_COUNT);
@@ -353,7 +351,7 @@ impl FragmentSystem {
                             .copied()
                             .expect("lattice hash neighbors are populated");
                         let point = lattice.current_pos(*id);
-                        let ds = fragment_world.distance_squared(*point);
+                        let ds = fragment_world.distance_squared(point);
                         *weight = 1.0 / (ds + f32::EPSILON);
                     });
 

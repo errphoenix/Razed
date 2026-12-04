@@ -22,8 +22,8 @@ use crate::{
     simulation::{
         cage::CageSystem,
         debris::{DebrisSystem, MotionAccumulator},
-        fragment::{FragmentSystem, FragmentsRowTableView},
-        lattice::{LatticeSystem, NodesRowTableView},
+        fragment::FragmentSystem,
+        lattice::LatticeSystem,
         settings::Settings,
     },
     structure::{DamageCloud, DamageFalloffModel, DamageOverlay, DamageSystem},
@@ -655,8 +655,7 @@ impl ethel::StateHandler<FrameDataBuffers, RenderGroup> for State {
         self.profiler.log_explicit("on_new_frame", t1 - t0);
 
         self.profiler.capture_duration("lattice_sync_integ", || {
-            let fragments = FragmentsRowTableView::from(self.fragments.data());
-            self.lattice.pull_integrity_mass(&fragments);
+            self.lattice.pull_integrity_mass(self.fragments.data());
             self.lattice.sync_constraint_attributes();
         });
 
@@ -690,8 +689,8 @@ impl ethel::StateHandler<FrameDataBuffers, RenderGroup> for State {
 
         self.cage.poll_deltas();
 
-        let fragments = FragmentsRowTableView::from(self.fragments.data());
-        self.fragment_domains.map_domains(&fragments, &self.cage);
+        self.fragment_domains
+            .map_domains(self.fragments.data(), &self.cage);
     }
 }
 impl State {
@@ -931,7 +930,7 @@ impl State {
                 let mut inherit_a = glam::Vec3::ZERO;
                 let mut inherit_av = glam::Vec3::ZERO;
                 {
-                    let lattice = NodesRowTableView::from(self.lattice.nodes());
+                    let lattice = self.lattice.nodes();
                     let parents = data.parents[frag_index.as_index()];
                     let weights = data.parents_weights[frag_index.as_index()];
                     parents.iter().zip(weights).for_each(|(id, w)| {
@@ -942,7 +941,7 @@ impl State {
 
                         let p = lattice.current_pos(*id);
                         let contact = p.midpoint(b_position);
-                        inherit_av += contact.cross(*velocity) * w;
+                        inherit_av += contact.cross(velocity) * w;
                     });
                 }
 
@@ -1117,6 +1116,7 @@ impl State {
         );
     }
 
+    //fixme
     pub fn generate_structure(
         &mut self,
         origin: glam::Vec3,
@@ -1125,15 +1125,15 @@ impl State {
     ) {
         let l0 = self.lattice.nodes().handles().len();
         self.lattice.import_lattice(lattice);
-        let l1 = self.lattice.nodes().handles().len();
-
-        if l0 == l1 {
+        if l0 == self.lattice.nodes().handles().len() {
             return;
         }
 
-        let lattice = NodesRowTableView::from_range(self.lattice.nodes(), l0, l1 - l0 - 1);
+        let lattice = self.lattice.nodes();
+        let positions = &lattice.current_pos[l0..];
+        let handles = &lattice.handles[l0..];
         let mut lattice_hash = FxSpatialHash::new(SpatialResolution::new(1.0));
-        lattice_hash.dump_soa(lattice.current_pos, lattice.handles);
+        lattice_hash.dump_soa(positions, handles);
 
         // handle degenerate
         if self.frag_map.is_empty() {
@@ -1148,7 +1148,7 @@ impl State {
             // cut off length to leave l0..l1 range to blank state
             self.lattice_bind_pose.resize(l0, Default::default());
 
-            let new_positions = &self.lattice.nodes().current_pos_slice()[l0..l1];
+            let new_positions = &self.lattice.nodes().current_pos_slice()[l0..];
             self.lattice_bind_pose.extend(new_positions);
         }
 

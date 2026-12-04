@@ -2,12 +2,12 @@ pub mod deformed;
 pub mod instanced;
 
 pub use deformed::*;
-use ethel::state::data::table::TableView;
+use ethel::Column;
 pub use instanced::*;
 
 use crate::{
     data::{DebrisPartitionedTriBuffer, FragmentsPartitionedTriBuffer},
-    simulation::{cage::CageSystem, fragment::FragmentsRowTableView},
+    simulation::{cage::CageSystem, fragment::FragmentTable},
 };
 
 use super::*;
@@ -45,7 +45,7 @@ impl FragmentDomains {
         }
     }
 
-    pub fn map_domains(&mut self, fragments: &FragmentsRowTableView, cage_sys: &CageSystem) {
+    pub fn map_domains(&mut self, fragments: &FragmentTable, cage_sys: &CageSystem) {
         self.ids_instanced.clear();
         self.ids_deforming.clear();
 

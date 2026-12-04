@@ -178,8 +178,7 @@ impl DamageSystem {
 
                         if let Some(structure) = b_frags {
                             for &id in structure {
-                                let did = fragments.solve_indirect(id).unwrap();
-                                let index = did.as_index();
+                                let index = fragments.solve(id).as_index();
                                 let mut integrity = fragments.integrity[index];
                                 integrity -= damage;
                                 fragments.integrity[index] = integrity.saturate();

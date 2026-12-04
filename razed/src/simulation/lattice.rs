@@ -1,5 +1,5 @@
 use ethel::{
-    FxLsSpatialHash,
+    FxLsSpatialHash, Table,
     state::data::{Column, IndirectIndex},
 };
 use janus::context::DeltaTime;
@@ -9,38 +9,22 @@ use physics::{
 };
 use rustc_hash::FxHashMap;
 
-use crate::simulation::fragment::FragmentsRowTableView;
+use crate::simulation::fragment::FragmentTable;
 
-ethel::table_spec! {
-    struct Nodes {
-        predicted_pos: glam::Vec3;
-        current_pos: glam::Vec3;
+#[derive(Clone, Copy, Debug, Default, Table)]
+pub struct LatticeNode {
+    pub predicted_pos: glam::Vec3,
+    pub current_pos: glam::Vec3,
 
-        mass: f32;
-        inv_mass: f32;
-        forces: glam::Vec3;
-        velocity: glam::Vec3;
+    pub mass: f32,
+    pub inv_mass: f32,
+    pub forces: glam::Vec3,
+    pub velocity: glam::Vec3,
 
-        constraint_count: u32;
-    }
+    pub constraint_count: u32,
 }
-
-ethel::table_spec! {
-    struct Links {
-        relation: [IndirectIndex; 2];
-
-        compliance: f32;
-        rest_length: f32;
-        lambda: f32;
-
-        stable_state: f32;
-        effective_mass: f32;
-        integrity: f32;
-    }
-}
-
-impl HasNodes for NodesRowTable {
-    fn nodes(&mut self) -> physics::xpbd::Nodes<'_> {
+impl HasNodes for LatticeNodeTable {
+    fn nodes(&mut self) -> Nodes<'_> {
         Nodes {
             proj_pos: &mut self.predicted_pos,
             live_pos: &mut self.current_pos,
@@ -52,8 +36,20 @@ impl HasNodes for NodesRowTable {
     }
 }
 
-impl HasConstraints for LinksRowTable {
-    fn constraints(&mut self) -> physics::xpbd::Constraints<'_> {
+#[derive(Clone, Copy, Debug, Default, Table)]
+pub struct LatticeConstraint {
+    pub relation: [IndirectIndex; 2],
+
+    pub compliance: f32,
+    pub rest_length: f32,
+    pub lambda: f32,
+
+    pub stable_state: f32,
+    pub effective_mass: f32,
+    pub integrity: f32,
+}
+impl HasConstraints for LatticeConstraintTable {
+    fn constraints(&mut self) -> Constraints<'_> {
         Constraints {
             relations: &self.relation,
             compliances: &self.compliance,
@@ -77,8 +73,8 @@ pub struct LatticeSystem {
     // temporary mapping for lattice import
     node_id_buffer: Vec<IndirectIndex>,
 
-    pub nodes: NodesRowTable,
-    pub links: LinksRowTable,
+    pub nodes: LatticeNodeTable,
+    pub links: LatticeConstraintTable,
     pub solver: XpbdSolver,
 
     pub hashed: FxLsSpatialHash<IndirectIndex>,
@@ -103,18 +99,8 @@ impl LatticeSystem {
     pub fn with_capacity(solver: XpbdSolver, capacity: usize) -> Self {
         Self {
             solver,
-            nodes: NodesRowTable::with_capacity(capacity),
-            links: LinksRowTable::with_capacity(capacity),
-            ..Default::default()
-        }
-    }
-
-    #[allow(unused)]
-    pub fn with_data(solver: XpbdSolver, nodes: NodesRowTable, links: LinksRowTable) -> Self {
-        Self {
-            solver,
-            nodes,
-            links,
+            nodes: LatticeNodeTable::with_capacity(capacity),
+            links: LatticeConstraintTable::with_capacity(capacity),
             ..Default::default()
         }
     }
@@ -153,11 +139,7 @@ impl LatticeSystem {
 
     pub fn register_dead_nodes(&mut self) {
         for id in self.solver.broken_links() {
-            let index = self
-                .links()
-                .solve_indirect(*id)
-                .expect("broken link id is always valid");
-
+            let index = self.links().solve(*id);
             let [node_a, node_b] = *unsafe {
                 self.links()
                     .relation_slice()
@@ -165,8 +147,8 @@ impl LatticeSystem {
             };
 
             let (n_a, n_b) = {
-                let da = self.nodes.solve_indirect(node_a).unwrap();
-                let db = self.nodes.solve_indirect(node_b).unwrap();
+                let da = self.nodes.solve(node_a);
+                let db = self.nodes.solve(node_b);
 
                 let n_a = &mut self.nodes.constraint_count[da.as_index()];
                 *n_a -= 1;
@@ -185,27 +167,27 @@ impl LatticeSystem {
         }
     }
 
-    pub fn pull_integrity_mass(&mut self, fragments: &FragmentsRowTableView) {
+    pub fn pull_integrity_mass(&mut self, fragments: &FragmentTable) {
         self.nodes.mass.fill(0.0);
 
-        let parents = fragments.parents;
-        let weights = fragments.parents_weights;
-        let integrity = fragments.integrity;
-        let mass_coeff = fragments.health_coeff;
+        let parents = &fragments.parents;
+        let weights = &fragments.parents_weights;
+        let integrity = &fragments.integrity;
+        let mass_coeff = &fragments.health_coeff;
 
-        for ((ids, weights), (&hp, &coeff)) in parents
+        for ((ids, weights), (hp, coeff)) in parents
             .iter()
             .zip(weights)
             .zip(integrity.iter().zip(mass_coeff))
             .skip(1)
         {
             let hp_mass_coeff = hp * coeff;
-            for (id, &w) in ids.iter().zip(weights) {
+            for (id, w) in ids.iter().zip(weights) {
                 if id.as_int() == 0 {
                     continue;
                 }
 
-                if let Some(index) = self.nodes.solve_indirect(*id) {
+                if let Some(index) = self.nodes.try_solve(*id) {
                     let weighted_mass = w * hp_mass_coeff;
                     self.nodes.mass[index.as_index()] += weighted_mass;
                 }
@@ -253,8 +235,8 @@ impl LatticeSystem {
             .zip(eff_masses.iter_mut().zip(integrities).zip(stables))
             .skip(1)
         {
-            let i_a = self.nodes.solve_indirect(*a).unwrap();
-            let i_b = self.nodes.solve_indirect(*b).unwrap();
+            let i_a = self.nodes.solve(*a);
+            let i_b = self.nodes.solve(*b);
             let m_a = node_inv_masses[i_a.as_index()];
             let m_b = node_inv_masses[i_b.as_index()];
             let pm_a = node_masses[i_a.as_index()];
@@ -279,13 +261,13 @@ impl LatticeSystem {
 
     /// Break a `constraint` by its handle.
     pub fn break_constraint(&mut self, constraint: IndirectIndex) {
-        if self.links.solve_indirect(constraint).is_some() {
+        if self.links.try_solve(constraint).is_some() {
             self.solver.break_link(constraint);
         }
     }
 
     pub fn apply_impulse(&mut self, index: IndirectIndex, impulse: glam::Vec3) {
-        if let Some(node) = self.nodes.solve_indirect(index) {
+        if let Some(node) = self.nodes.try_solve(index) {
             let mass = *unsafe { self.nodes.mass_slice().get_unchecked(node.as_index()) };
             let out_vel = unsafe {
                 self.nodes
@@ -312,7 +294,7 @@ impl LatticeSystem {
 
     #[inline]
     pub fn apply_forces(&mut self, index: IndirectIndex, force: glam::Vec3) {
-        if let Some(node) = self.nodes.solve_indirect(index) {
+        if let Some(node) = self.nodes.try_solve(index) {
             let mass = *unsafe { self.nodes.mass_slice().get_unchecked(node.as_index()) };
             let f = unsafe {
                 self.nodes
@@ -343,8 +325,8 @@ impl LatticeSystem {
             .targets_body()
             .iter()
             .for_each(|&ForceTarget { force, entity }| {
-                if let Some(fdid) = forces.forces_column().solve_indirect(force)
-                    && let Some(edid) = self.nodes.solve_indirect(entity)
+                if let Some(fdid) = forces.forces_column().try_solve(force)
+                    && let Some(edid) = self.nodes.try_solve(entity)
                 {
                     let force = forces.forces()[fdid.as_index()].get();
                     let out_forces = &mut self.nodes.forces[edid.as_index()];
@@ -355,29 +337,31 @@ impl LatticeSystem {
     }
 
     #[inline]
-    pub fn nodes(&self) -> &NodesRowTable {
+    pub const fn nodes(&self) -> &LatticeNodeTable {
         &self.nodes
     }
 
     #[inline]
-    pub fn links(&self) -> &LinksRowTable {
+    pub const fn links(&self) -> &LatticeConstraintTable {
         &self.links
     }
 
     #[inline]
-    pub fn nodes_mut(&mut self) -> &mut NodesRowTable {
+    pub const fn nodes_mut(&mut self) -> &mut LatticeNodeTable {
         &mut self.nodes
     }
 
     #[inline]
     #[allow(unused)]
-    pub fn links_mut(&mut self) -> &mut LinksRowTable {
+    pub const fn links_mut(&mut self) -> &mut LatticeConstraintTable {
         &mut self.links
     }
 
     #[inline]
     #[allow(unused)]
-    pub fn nodes_links_mut(&mut self) -> (&mut NodesRowTable, &mut LinksRowTable) {
+    pub const fn nodes_links_mut(
+        &mut self,
+    ) -> (&mut LatticeNodeTable, &mut LatticeConstraintTable) {
         (&mut self.nodes, &mut self.links)
     }
 
@@ -422,8 +406,8 @@ impl LatticeSystem {
                 let a = self.node_id_buffer[a as usize];
                 let b = self.node_id_buffer[b as usize];
 
-                let da = self.nodes.solve_indirect(a).unwrap();
-                let db = self.nodes.solve_indirect(a).unwrap();
+                let da = self.nodes.solve(a);
+                let db = self.nodes.solve(b);
                 self.nodes.constraint_count[da.as_index()] += 1;
                 self.nodes.constraint_count[db.as_index()] += 1;
 

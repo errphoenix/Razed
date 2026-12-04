@@ -5,7 +5,7 @@ use std::{
 
 use ethel::{
     Cell, Column, DirectIndex, FxSpatialHash, IndirectIndex, SparseSlot, SpatialHash,
-    StorageSection, state::data::IndexArrayColumn, state::data::table::TableView,
+    StorageSection, state::data::IndexArrayColumn,
 };
 use glam::Vec4Swizzles;
 use janus::sync::TriVec;
@@ -13,7 +13,7 @@ use janus::sync::TriVec;
 use crate::{
     data::CagePartitionedBuffer,
     render::task::deform_cages::{CagePoints, LatticeAttachments, NodeAttachment},
-    simulation::lattice::NodesRowTableView,
+    simulation::lattice::LatticeNodeTable,
 };
 
 pub const PER_POINT_LATTICE_ATTACHMENTS: usize = 4;
@@ -142,7 +142,7 @@ impl CageSystem {
     }
 
     pub fn delete_cage(&mut self, cage_id: IndirectIndex) {
-        let direct = self.gpu_map.solve_indirect(cage_id);
+        let direct = self.gpu_map.try_solve(cage_id);
         if direct.is_some_and(|d| d.as_int() == 0) || direct.is_none() {
             self.gpu_map.free(cage_id);
             return;
@@ -158,7 +158,7 @@ impl CageSystem {
         &mut self,
         cage_center: glam::Vec3,
         lattice_hash: &FxSpatialHash<IndirectIndex>,
-        lattice: &NodesRowTableView,
+        lattice: &LatticeNodeTable,
     ) -> IndirectIndex {
         let lattice_size = lattice.size();
         self.node_map.resize(lattice_size, Default::default());
@@ -205,7 +205,7 @@ impl CageSystem {
     fn create_cage(
         center: glam::Vec3,
         lattice_hash: &FxSpatialHash<IndirectIndex>,
-        lattice: &NodesRowTableView,
+        lattice: &LatticeNodeTable,
         near_buf: &mut Vec<Cell>,
         cage_diag_half_extent: f32,
     ) -> CageData {
@@ -228,7 +228,7 @@ impl CageSystem {
                     let id = *lattice_hash.get(cell).unwrap();
                     let position = lattice.current_pos(id);
                     attached_lattice[i] = id;
-                    lattice_bind_pos[i] = *position;
+                    lattice_bind_pos[i] = position;
                 });
 
             (attached_lattice, lattice_bind_pos)
@@ -345,7 +345,7 @@ impl CageSystem {
     }
 
     pub fn get_delta(&self, id: IndirectIndex) -> Option<f32> {
-        if let Some(did) = self.gpu_map.solve_indirect(id) {
+        if let Some(did) = self.gpu_map.try_solve(id) {
             Some(self.deformation_change[did.as_index()])
         } else {
             None
