@@ -1,8 +1,9 @@
 use std::ops::{Index, IndexMut};
 
 use ethel::{
+    Column,
     assets::{AssetMetadataRegistry, TextureId, TextureMetadata},
-    state::data::{IndirectIndex, table::TableView},
+    state::data::IndirectIndex,
 };
 use janus::{
     GpuResource,
@@ -11,10 +12,8 @@ use janus::{
 use rendrs::batch::{Batch, BatchGroupIndex, BatchManager, BatchUnitIndex};
 
 use crate::{
-    FloatState, InterfaceButtonRowTableView, InterfaceCheckboxRowTableView,
-    InterfaceCommonRowTableView, InterfaceDropdownRowTableView, InterfaceFloatDataRowTableView,
-    InterfaceImageRowTableView, InterfacePanelRowTableView, InterfaceSliderRowTableView,
-    InterfaceTextRowTableView,
+    FloatState, WdButtonTable, WdCheckboxTable, WdCommonTable, WdDropdownTable, WdFloatsRef,
+    WdFloatsTable, WdImageRef, WdImageTable, WdPanelTable, WdSliderTable, WdTextTable,
     env::UiEnv,
     look::{LooksManager, Rgb},
     text::{GlyphAtlas, TextComposer},
@@ -23,15 +22,15 @@ use crate::{
 #[derive(Debug)]
 pub struct InterfaceAggregator<'t> {
     pub environment: &'t UiEnv,
-    pub commons: InterfaceCommonRowTableView<'t>,
-    pub panels: InterfacePanelRowTableView<'t>,
-    pub floating: InterfaceFloatDataRowTableView<'t>,
-    pub texts: InterfaceTextRowTableView<'t>,
-    pub images: InterfaceImageRowTableView<'t>,
-    pub buttons: InterfaceButtonRowTableView<'t>,
-    pub sliders: InterfaceSliderRowTableView<'t>,
-    pub checkboxes: InterfaceCheckboxRowTableView<'t>,
-    pub dropdowns: InterfaceDropdownRowTableView<'t>,
+    pub commons: &'t WdCommonTable,
+    pub panels: &'t WdPanelTable,
+    pub floating: &'t WdFloatsTable,
+    pub texts: &'t WdTextTable,
+    pub images: &'t WdImageTable,
+    pub buttons: &'t WdButtonTable,
+    pub sliders: &'t WdSliderTable,
+    pub checkboxes: &'t WdCheckboxTable,
+    pub dropdowns: &'t WdDropdownTable,
     pub text_resolve_buf: &'t mut String,
     pub looks: &'t LooksManager,
 }
@@ -81,10 +80,7 @@ impl InterfaceAggregator<'_> {
         panel_index: IndirectIndex,
         out: &mut Vec<InterfaceObject>,
     ) {
-        let (_root, hidden, float_id) = self.panels.coalesced(panel_index);
-        if *hidden {
-            return;
-        }
+        let float_id = self.panels.floating_id(panel_index);
 
         let hovered = self.commons.interaction_data[common_handle].hovered;
         let look_id = self.commons.look[common_handle];
@@ -121,16 +117,20 @@ impl InterfaceAggregator<'_> {
         });
 
         if let Some(float_id) = float_id {
-            let (area, offset, &state) = self.floating.coalesced(*float_id);
+            let WdFloatsRef {
+                grab_area,
+                offset,
+                state,
+            } = self.floating.item_ref(float_id);
             let active = matches!(state, FloatState::Active);
 
             // draw panel grab-area always
             {
                 use crate::FloatGrabArea::*;
-                let (position, size) = match area {
-                    SectionHoriz { height } => (bounds.min, glam::vec2(panel_size.x, *height)),
-                    SectionVert { width } => (bounds.min, glam::vec2(*width, panel_size.y)),
-                    Corner { width, height } => (bounds.min, glam::vec2(*width, *height)),
+                let (position, size) = match *grab_area {
+                    SectionHoriz { height } => (bounds.min, glam::vec2(panel_size.x, height)),
+                    SectionVert { width } => (bounds.min, glam::vec2(width, panel_size.y)),
+                    Corner { width, height } => (bounds.min, glam::vec2(width, height)),
                 };
 
                 //debug color
@@ -227,11 +227,15 @@ impl InterfaceAggregator<'_> {
         image_index: IndirectIndex,
         out: &mut Vec<InterfaceObject>,
     ) {
-        let (tint, &tint_opacity, &texture) = self.images.coalesced(image_index);
+        let WdImageRef {
+            tint,
+            tint_opacity,
+            texture,
+        } = self.images.item_ref(image_index);
         let opacity = tint_opacity.min(1.0);
 
         let color = glam::vec4(tint.x, tint.y, tint.z, opacity);
-        let attachment = InterfaceAttachment::Texture(texture);
+        let attachment = InterfaceAttachment::Texture(*texture);
 
         let bounds = self.commons.feedback_bounds[common_handle];
         let layer = self.commons.layer[common_handle];
@@ -423,7 +427,7 @@ impl InterfaceAggregator<'_> {
             layer,
         });
         // inner check
-        if *checked {
+        if checked {
             const CHECK_WIDTH_BG_RELATIVE: f32 = 0.6;
             let inner_margin = inner_size * (1.0 - CHECK_WIDTH_BG_RELATIVE);
             let check_pos = inner_pos + inner_margin * 0.5;
@@ -460,7 +464,7 @@ impl InterfaceAggregator<'_> {
             press_color.into()
         } else if interact.hovered {
             hover_color.into()
-        } else if *is_open {
+        } else if is_open {
             open_color
         } else {
             base_color

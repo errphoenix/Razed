@@ -168,15 +168,15 @@ pub enum WidgetError {
 
 #[derive(Debug, Default)]
 pub struct InterfaceData {
-    pub commons: InterfaceCommonRowTable,
-    pub panels: InterfacePanelRowTable,
-    pub floating: InterfaceFloatDataRowTable,
-    pub texts: InterfaceTextRowTable,
-    pub images: InterfaceImageRowTable,
-    pub buttons: InterfaceButtonRowTable,
-    pub sliders: InterfaceSliderRowTable,
-    pub checkboxes: InterfaceCheckboxRowTable,
-    pub dropdowns: InterfaceDropdownRowTable,
+    pub commons: WdCommonTable,
+    pub panels: WdPanelTable,
+    pub floating: WdFloatsTable,
+    pub texts: WdTextTable,
+    pub images: WdImageTable,
+    pub buttons: WdButtonTable,
+    pub sliders: WdSliderTable,
+    pub checkboxes: WdCheckboxTable,
+    pub dropdowns: WdDropdownTable,
 }
 impl InterfaceData {
     pub(crate) fn aggregator<'data>(
@@ -189,15 +189,15 @@ impl InterfaceData {
             environment,
             text_resolve_buf,
             looks,
-            commons: InterfaceCommonRowTableView::from(&self.commons),
-            panels: InterfacePanelRowTableView::from(&self.panels),
-            floating: InterfaceFloatDataRowTableView::from(&self.floating),
-            texts: InterfaceTextRowTableView::from(&self.texts),
-            images: InterfaceImageRowTableView::from(&self.images),
-            buttons: InterfaceButtonRowTableView::from(&self.buttons),
-            sliders: InterfaceSliderRowTableView::from(&self.sliders),
-            checkboxes: InterfaceCheckboxRowTableView::from(&self.checkboxes),
-            dropdowns: InterfaceDropdownRowTableView::from(&self.dropdowns),
+            commons: &self.commons,
+            panels: &self.panels,
+            floating: &self.floating,
+            texts: &self.texts,
+            images: &self.images,
+            buttons: &self.buttons,
+            sliders: &self.sliders,
+            checkboxes: &self.checkboxes,
+            dropdowns: &self.dropdowns,
         }
     }
 }
@@ -317,7 +317,7 @@ impl InterfaceSystem {
         };
 
         // initialise root taffy id in data table
-        let mut commons = InterfaceCommonRowTable::new();
+        let mut commons = WdCommonTable::new();
         commons.taffy_id[ROOT_ID.0.as_index()] = TaffyNodeId(tree_id);
 
         let data = InterfaceData {
@@ -405,7 +405,7 @@ impl InterfaceSystem {
     }
 
     pub fn parent_of(&self, widget: WidgetId) -> Option<WidgetId> {
-        if let Some(direct) = self.data.commons.solve_indirect(widget.0) {
+        if let Some(direct) = self.data.commons.try_solve(widget.0) {
             self.data.commons.parent.get(direct.as_index()).copied()
         } else {
             None
@@ -517,7 +517,7 @@ impl InterfaceSystem {
                     }
                     let interact = &mut self.data.commons.interaction_data[i];
                     if interact.pressed {
-                        let direct = self.data.buttons.solve_indirect(handle).unwrap();
+                        let direct = self.data.buttons.try_solve(handle).unwrap();
                         let callback = button_callbacks[direct.as_index()];
                         let press_time = &mut interact.press_time;
 
@@ -542,7 +542,7 @@ impl InterfaceSystem {
                 }
                 ComponentKind::Slider(handle) => {
                     let interact = &mut self.data.commons.interaction_data[i];
-                    let direct = self.data.sliders.solve_indirect(handle).unwrap();
+                    let direct = self.data.sliders.try_solve(handle).unwrap();
                     let callback = slider_callbacks[direct.as_index()];
                     let value = &mut self.data.sliders.value_cache[direct.as_index()];
 
@@ -567,7 +567,7 @@ impl InterfaceSystem {
                         continue 'wd;
                     }
                     let interact = &mut self.data.commons.interaction_data[i];
-                    let direct = self.data.checkboxes.solve_indirect(handle).unwrap();
+                    let direct = self.data.checkboxes.try_solve(handle).unwrap();
                     let value = &mut self.data.checkboxes.value[direct.as_index()];
                     if interact.press_time.frames == 1 {
                         value.toggle();
@@ -585,12 +585,12 @@ impl InterfaceSystem {
                         continue 'wd;
                     }
                     let interact = &mut self.data.commons.interaction_data[i];
-                    let direct = self.data.dropdowns.solve_indirect(handle).unwrap();
+                    let direct = self.data.dropdowns.try_solve(handle).unwrap();
                     let is_open = &mut self.data.dropdowns.open[direct.as_index()];
                     if interact.press_time.frames == 1 {
                         is_open.toggle();
                     }
-                    let panel_did = self.data.commons.solve_indirect(extended_menu.0).unwrap();
+                    let panel_did = self.data.commons.try_solve(extended_menu.0).unwrap();
                     Self::set_visible_impl_a(
                         &mut self.layout,
                         &self.data.commons,
@@ -649,7 +649,7 @@ impl InterfaceSystem {
             // scrolling on slider sets it in 'pressed' state if press time is 0
             // avoid handling cursor if slider is pressed because of scroll
             // if interact.press_time.frames != 0 {
-            if let Some(did) = self.data.sliders.solve_indirect(id) {
+            if let Some(did) = self.data.sliders.try_solve(id) {
                 let bounds = self.data.commons.feedback_bounds[table_index];
                 let anchor = bounds.min;
                 let x = cursor.x_f32() - anchor.x;
@@ -721,7 +721,7 @@ impl InterfaceSystem {
         };
 
         if let ComponentKind::Slider(handle) = self.data.commons.archetype[table_index] {
-            let slider_index = self.data.sliders.solve_indirect(handle).unwrap().as_index();
+            let slider_index = self.data.sliders.try_solve(handle).unwrap().as_index();
             let vd = self.data.sliders.scroll_step[slider_index] * scroll_delta;
             let v = self.data.sliders.value_cache[slider_index];
             self.data.sliders.value_cache[slider_index] = (v + vd).clamp(0.0, 1.0);
@@ -761,11 +761,11 @@ impl InterfaceSystem {
     }
 
     pub fn rebind_layout(&mut self, id: WidgetId) {
-        if let Some(did) = self.data.commons.solve_indirect(id.0) {
+        if let Some(did) = self.data.commons.try_solve(id.0) {
             if let ComponentKind::Dropdown { extended_menu, .. } =
                 self.data.commons.archetype[did.as_index()]
             {
-                if let Some(menu_did) = self.data.panels.solve_indirect(extended_menu.0) {
+                if let Some(menu_did) = self.data.panels.try_solve(extended_menu.0) {
                     let bounds = self.data.commons.feedback_bounds[did.as_index()];
                     let pos = bounds.max;
                     self.data.commons.layout_options[menu_did.as_index()].layout_position =
@@ -786,7 +786,7 @@ impl InterfaceSystem {
 
         let parent = self.data.commons.parent[did.as_index()];
         let (offset_x, offset_y) = if !self.is_root(parent) {
-            let direct = unsafe { self.data.commons.solve_indirect_unchecked(parent.0) };
+            let direct = unsafe { self.data.commons.solve_unchecked(parent.0) };
             let position = self.data.commons.feedback_anchor[direct.as_index()];
             (position.x, position.y)
         } else {
@@ -810,14 +810,14 @@ impl InterfaceSystem {
     }
 
     pub fn set_visible(&mut self, id: WidgetId, visible: bool) {
-        if let Some(did) = self.data.commons.solve_indirect(id.0) {
+        if let Some(did) = self.data.commons.try_solve(id.0) {
             self.data.commons.visible[did.as_index()] = visible;
             self.set_visible_impl(did, visible);
         }
     }
 
     pub fn toggle_visible(&mut self, id: WidgetId) {
-        if let Some(did) = self.data.commons.solve_indirect(id.0) {
+        if let Some(did) = self.data.commons.try_solve(id.0) {
             let visible = {
                 let visible = &mut self.data.commons.visible[did.as_index()];
                 visible.toggle();
@@ -833,7 +833,7 @@ impl InterfaceSystem {
 
     fn set_visible_impl_a(
         taffy: &mut TaffyTree<WidgetId>,
-        commons: &InterfaceCommonRowTable,
+        commons: &WdCommonTable,
         root_id: DirectIndex,
         visible: bool,
     ) {
@@ -849,7 +849,7 @@ impl InterfaceSystem {
     }
 
     pub fn synchronise_layout_node(&mut self, node: WidgetId) {
-        if let Some(did) = self.data.commons.solve_indirect(node.0) {
+        if let Some(did) = self.data.commons.try_solve(node.0) {
             self.impl_synchronise_layout(did);
         }
     }
@@ -862,7 +862,7 @@ impl InterfaceSystem {
     }
 
     pub fn evaluate_layout_node(&mut self, node: WidgetId, force: bool) {
-        if let Some(cdid) = self.data.commons.solve_indirect(node.0) {
+        if let Some(cdid) = self.data.commons.try_solve(node.0) {
             let taffy_id = self.data.commons.taffy_id[cdid.as_index()];
             if taffy_id.is_null() {
                 return;
@@ -885,7 +885,7 @@ impl InterfaceSystem {
                 available,
                 |known_size, available, _id, ctx, _style| {
                     let id = ctx.expect("node has no associated widget with it");
-                    let did = self.data.commons.solve_indirect(id.0).unwrap();
+                    let did = self.data.commons.try_solve(id.0).unwrap();
                     let archetype = self.data.commons.archetype[did.as_index()];
                     if let ComponentKind::Text(text_id) = archetype {
                         let width = known_size.width.or(available.width.into_option());
@@ -893,7 +893,7 @@ impl InterfaceSystem {
                         let tdid = self
                             .data
                             .texts
-                            .solve_indirect(text_id)
+                            .try_solve(text_id)
                             .expect("text id must be valid")
                             .as_index();
 
@@ -948,7 +948,7 @@ impl InterfaceSystem {
     }
 
     pub fn mark_dirty(&mut self, id: WidgetId) {
-        if let Some(commons_id) = self.data.commons.solve_indirect(id.0) {
+        if let Some(commons_id) = self.data.commons.try_solve(id.0) {
             let taffy_id = self.data.commons.taffy_id[commons_id.as_index()];
             self.layout.mark_dirty(taffy_id.0).expect("never fails");
         }
@@ -993,7 +993,7 @@ impl InterfaceSystem {
             let parent_direct = self
                 .data
                 .commons
-                .solve_indirect(parent.0)
+                .try_solve(parent.0)
                 .ok_or(WidgetError::ParentNotFound(parent))?;
             let parent_taffy_id = self.data.commons.taffy_id[parent_direct.as_index()];
             self.layout
@@ -1025,54 +1025,6 @@ impl InterfaceSystem {
         Ok(id)
     }
 
-    pub const fn core_data(&self) -> &InterfaceCommonRowTable {
-        &self.data.commons
-    }
-
-    pub const fn core_data_mut(&mut self) -> &mut InterfaceCommonRowTable {
-        &mut self.data.commons
-    }
-
-    pub const fn panel_data(&self) -> &InterfacePanelRowTable {
-        &self.data.panels
-    }
-
-    pub const fn panel_data_mut(&mut self) -> &mut InterfacePanelRowTable {
-        &mut self.data.panels
-    }
-
-    pub const fn image_data(&self) -> &InterfaceImageRowTable {
-        &self.data.images
-    }
-
-    pub const fn image_data_mut(&mut self) -> &mut InterfaceImageRowTable {
-        &mut self.data.images
-    }
-
-    pub const fn text_data(&self) -> &InterfaceTextRowTable {
-        &self.data.texts
-    }
-
-    pub const fn text_data_mut(&mut self) -> &mut InterfaceTextRowTable {
-        &mut self.data.texts
-    }
-
-    pub const fn button_data(&self) -> &InterfaceButtonRowTable {
-        &self.data.buttons
-    }
-
-    pub const fn button_data_mut(&mut self) -> &mut InterfaceButtonRowTable {
-        &mut self.data.buttons
-    }
-
-    pub const fn slider_data(&self) -> &InterfaceSliderRowTable {
-        &self.data.sliders
-    }
-
-    pub const fn slider_data_mut(&mut self) -> &mut InterfaceSliderRowTable {
-        &mut self.data.sliders
-    }
-
     pub fn create_element(
         &mut self,
         parameters: ElementOptions,
@@ -1090,7 +1042,7 @@ impl InterfaceSystem {
 
         let special_id = match parameters {
             ElementOptions::Panel(_, panel_params) => {
-                self.make_panel(root_id, panel_params.hidden, panel_params.floating)
+                self.make_panel(root_id, panel_params.floating)
             }
             ElementOptions::Button(core, button_params) => {
                 let text = &button_params.text;
@@ -1216,12 +1168,12 @@ impl InterfaceSystem {
 }
 
 fn remove_widget_impl(
-    commons: &mut InterfaceCommonRowTable,
+    commons: &mut WdCommonTable,
     graph_rem_list: &mut Vec<WidgetId>,
     id: WidgetId,
 ) {
     graph_rem_list.push(id);
-    if let Some(did) = commons.solve_indirect(id.0) {
+    if let Some(did) = commons.try_solve(id.0) {
         let archetype = commons.archetype[did.as_index()];
         match archetype {
             ComponentKind::Dropdown {

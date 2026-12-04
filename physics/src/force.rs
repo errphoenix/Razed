@@ -139,7 +139,7 @@ impl ForcesRegistry {
     ) {
         targets.retain(|t| {
             let fid = t.force;
-            if let Some(fdid) = forces.solve_indirect(fid) {
+            if let Some(fdid) = forces.try_solve(fid) {
                 let force = forces.contiguous()[fdid.as_index()];
                 force.progress_inbound()
             } else {

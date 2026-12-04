@@ -1,4 +1,4 @@
-use ethel::{Column, IndirectIndex, Resolution};
+use ethel::{Column, IndirectIndex, Resolution, Table};
 use janus::StringHash;
 
 use crate::{
@@ -9,17 +9,15 @@ use crate::{
 
 pub const MAX_ENTRIES: usize = 16;
 
-ethel::table_spec! {
-    struct InterfaceDropdown {
-        selected: u32;
-        entries: [&'static str; MAX_ENTRIES];
-        sync_handle: StringHash;
-
-        open: bool;
-        display_sync_handle: StringHash;
-        display_label: WidgetId;
-        extended_panel: WidgetId;
-    }
+#[derive(Debug, Clone, Copy, Default, Table)]
+pub struct WdDropdown {
+    pub selected: u32,
+    pub entries: [&'static str; MAX_ENTRIES],
+    pub sync_handle: StringHash,
+    pub open: bool,
+    pub display_sync_handle: StringHash,
+    pub display_label: WidgetId,
+    pub extended_panel: WidgetId,
 }
 
 impl InterfaceSystem {
@@ -38,7 +36,7 @@ impl InterfaceSystem {
         entries: [&'static str; MAX_ENTRIES],
         sync_handle: StringHash,
     ) -> Result<IndirectIndex, WidgetError> {
-        if let Some(commons_id) = self.data.commons.solve_indirect(root_id.0) {
+        if let Some(commons_id) = self.data.commons.try_solve(root_id.0) {
             self.assert_null_archetype(commons_id)?;
 
             let dropdown_element = (

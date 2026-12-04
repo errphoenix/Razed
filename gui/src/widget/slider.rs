@@ -1,4 +1,4 @@
-use ethel::{Column, IndirectIndex, Resolution};
+use ethel::{Column, IndirectIndex, Resolution, Table};
 use janus::StringHash;
 
 use crate::{
@@ -10,17 +10,13 @@ use crate::{
 pub type SliderCallbackCtx = f32;
 pub type SliderCallback = InteractableCallback<SliderCallbackCtx>;
 
-ethel::table_spec! {
-    struct InterfaceSlider {
-        scroll_step: f32;
-        value_cache: f32;
-        // if the slider value may be affected by external systems, its value
-        // will be polled every frame from the environment before other updates
-        value_sync: Option<StringHash>;
-        callback: SliderCallback;
-
-        vertical: bool;
-    }
+#[derive(Debug, Clone, Copy, Default, Table)]
+pub struct WdSlider {
+    pub scroll_step: f32,
+    pub value_cache: f32,
+    pub value_sync: Option<StringHash>,
+    pub callback: SliderCallback,
+    pub vertical: bool,
 }
 
 impl InterfaceSystem {
@@ -33,7 +29,7 @@ impl InterfaceSystem {
         callback: SliderCallback,
         vertical: bool,
     ) -> Result<IndirectIndex, WidgetError> {
-        if let Some(commons_id) = self.data.commons.solve_indirect(root_id.0) {
+        if let Some(commons_id) = self.data.commons.try_solve(root_id.0) {
             self.assert_null_archetype(commons_id)?;
 
             let value_cache = if let Some(sync_v) = value_sync {

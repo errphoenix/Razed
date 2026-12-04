@@ -1,4 +1,6 @@
-use ethel::{Column, DirectIndex, FxLsSpatialHash, IndirectIndex, SpatialHash, SpatialResolution};
+use ethel::{
+    Column, DirectIndex, FxLsSpatialHash, IndirectIndex, SpatialHash, SpatialResolution, Table,
+};
 use janus::DeltaTime;
 
 use crate::collision::{self, LightCollision, Sphere};
@@ -168,11 +170,10 @@ impl RigidBodyOptions {
     }
 }
 
-ethel::table_spec! {
-    struct StaticVolume {
-        position: glam::Vec3;
-        volume: Sphere;
-    }
+#[derive(Clone, Copy, Default, Debug, Table)]
+pub struct StaticVolume {
+    pub position: glam::Vec3,
+    pub volume: Sphere,
 }
 
 #[derive(Debug)]
@@ -185,7 +186,7 @@ pub struct RigidBodySolver {
     /// pass for dynamic bodies.
     ///
     /// Currently only supports [`spheres`](Sphere).
-    static_volumes: StaticVolumeRowTable,
+    static_volumes: StaticVolumeTable,
     static_volumes_hash: FxLsSpatialHash<IndirectIndex>,
 }
 impl Default for RigidBodySolver {
@@ -193,7 +194,7 @@ impl Default for RigidBodySolver {
         Self {
             options: Default::default(),
             collision_buffer: Vec::default(),
-            static_volumes: StaticVolumeRowTable::default(),
+            static_volumes: StaticVolumeTable::default(),
             static_volumes_hash: FxLsSpatialHash::new(DEFAULT_STATIC_VOLUMES_HASH_RESOLUTION),
         }
     }
@@ -203,7 +204,7 @@ impl RigidBodySolver {
         Self {
             options,
             collision_buffer: Vec::new(),
-            static_volumes: StaticVolumeRowTable::new(),
+            static_volumes: StaticVolumeTable::new(),
             static_volumes_hash: FxLsSpatialHash::new(options.static_volumes_hash_resolution),
         }
     }
@@ -225,7 +226,7 @@ impl RigidBodySolver {
         &self.static_volumes_hash
     }
 
-    pub const fn static_volumes_data(&self) -> &StaticVolumeRowTable {
+    pub const fn static_volumes(&self) -> &StaticVolumeTable {
         &self.static_volumes
     }
 
@@ -237,7 +238,7 @@ impl RigidBodySolver {
     }
 
     pub fn remove_static_volume(&mut self, id: IndirectIndex) {
-        if let Some(direct) = self.static_volumes.solve_indirect(id) {
+        if let Some(direct) = self.static_volumes.try_solve(id) {
             let position = self.static_volumes.position[direct.as_index()];
 
             let cell = self.static_volumes_hash.cell_at(position);
@@ -264,31 +265,32 @@ impl RigidBodySolver {
                 && !dynamic_bodies.is_empty()
             {
                 static_bodies.iter().for_each(|&static_body| {
-                    let static_index = self.static_volumes.solve_indirect(static_body).unwrap();
-                    let static_volume = self.static_volumes.volume[static_index.as_index()];
-                    let static_position = self.static_volumes.position[static_index.as_index()];
+                    if let Some(static_index) = self.static_volumes.try_solve(static_body) {
+                        let static_volume = self.static_volumes.volume[static_index.as_index()];
+                        let static_position = self.static_volumes.position[static_index.as_index()];
 
-                    dynamic_bodies.iter().for_each(|dynamic_index| {
-                        let dynamic_volume = volumes[dynamic_index.as_index()];
-                        let dynamic_position = positions[dynamic_index.as_index()];
+                        dynamic_bodies.iter().for_each(|dynamic_index| {
+                            let dynamic_volume = volumes[dynamic_index.as_index()];
+                            let dynamic_position = positions[dynamic_index.as_index()];
 
-                        let d_sq = static_position.distance_squared(dynamic_position);
-                        if static_volume.intersects(dynamic_volume, d_sq) {
-                            let (n, depth) = static_volume.peneration_with(
-                                dynamic_volume,
-                                static_position,
-                                dynamic_position,
-                                d_sq,
-                            );
+                            let d_sq = static_position.distance_squared(dynamic_position);
+                            if static_volume.intersects(dynamic_volume, d_sq) {
+                                let (n, depth) = static_volume.peneration_with(
+                                    dynamic_volume,
+                                    static_position,
+                                    dynamic_position,
+                                    d_sq,
+                                );
 
-                            self.collision_buffer.push(LightCollision {
-                                normal: n,
-                                depth,
-                                index_a: DirectIndex::default(),
-                                index_b: *dynamic_index,
-                            });
-                        }
-                    });
+                                self.collision_buffer.push(LightCollision {
+                                    normal: n,
+                                    depth,
+                                    index_a: DirectIndex::default(),
+                                    index_b: *dynamic_index,
+                                });
+                            }
+                        });
+                    }
                 });
             }
         });

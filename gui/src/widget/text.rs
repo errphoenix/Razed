@@ -1,6 +1,6 @@
 use std::fmt::Write;
 
-use ethel::{Column, IndirectIndex, Resolution};
+use ethel::{Column, IndirectIndex, Resolution, Table};
 use janus::StringHash;
 
 use crate::{
@@ -77,25 +77,25 @@ pub enum TextNode {
     },
 }
 
-ethel::table_spec! {
-    struct InterfaceText {
-        contents: TextContents;
-        cached_text: StringHash;
-        font_name: &'static str;
-        metrics: FontMetrics;
-        measure: TextMeasurement;
-    }
+#[derive(Debug, Clone, Copy, Default, Table)]
+pub struct WdText {
+    #[borrowed]
+    pub contents: TextContents,
+    pub cached_text: StringHash,
+    pub font_name: &'static str,
+    pub metrics: FontMetrics,
+    pub measure: TextMeasurement,
 }
 
 impl InterfaceSystem {
     pub fn invalidate_text_changes(&mut self) {
         self.text_dynamic_list
-            .retain(|&w_id| self.data.commons.solve_indirect(w_id.0).is_some());
+            .retain(|&w_id| self.data.commons.try_solve(w_id.0).is_some());
 
         for w_id in &self.text_dynamic_list {
-            let root = self.data.commons.solve_indirect(w_id.0).unwrap();
+            let root = self.data.commons.try_solve(w_id.0).unwrap();
             if let ComponentKind::Text(text_id) = self.data.commons.archetype[root.as_index()] {
-                let tdid = self.data.texts.solve_indirect(text_id).unwrap().as_index();
+                let tdid = self.data.texts.try_solve(text_id).unwrap().as_index();
                 self.text_resolve_buf.clear();
                 self.data.texts.contents[tdid]
                     .resolve(&self.environment, &mut self.text_resolve_buf);
@@ -124,7 +124,7 @@ impl InterfaceSystem {
         metrics: FontMetrics,
         never_invalidate: bool,
     ) -> Result<IndirectIndex, WidgetError> {
-        if let Some(commons_id) = self.data.commons.solve_indirect(id.0) {
+        if let Some(commons_id) = self.data.commons.try_solve(id.0) {
             self.assert_null_archetype(commons_id)?;
             let text_element = (
                 contents,

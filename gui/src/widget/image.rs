@@ -1,4 +1,4 @@
-use ethel::{Column, IndirectIndex, Resolution, TextureId};
+use ethel::{Column, IndirectIndex, Resolution, Table, TextureId};
 
 use crate::{
     CommonWidgetOptions, ComponentKind, ElementOptions, HasOptions, InterfaceSystem, WidgetError,
@@ -6,12 +6,11 @@ use crate::{
     declare::{UiImage, UiNodeStack},
 };
 
-ethel::table_spec! {
-    struct InterfaceImage {
-        tint: glam::Vec3;
-        tint_opacity: f32;
-        texture: TextureId;
-    }
+#[derive(Debug, Clone, Copy, Default, Table)]
+pub struct WdImage {
+    pub tint: glam::Vec3,
+    pub tint_opacity: f32,
+    pub texture: TextureId,
 }
 
 impl InterfaceSystem {
@@ -29,7 +28,7 @@ impl InterfaceSystem {
         tint_opacity: f32,
         texture: TextureId,
     ) -> Result<IndirectIndex, WidgetError> {
-        if let Some(commons_id) = self.data.commons.solve_indirect(id.0) {
+        if let Some(commons_id) = self.data.commons.try_solve(id.0) {
             self.assert_null_archetype(commons_id)?;
             let image_element = (tint, tint_opacity, texture);
             let image_id = self.data.images.insert(image_element);

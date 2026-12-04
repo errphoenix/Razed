@@ -209,6 +209,7 @@ impl<F: Face> Facen<F> {
         }
     }
 }
+
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub struct Plane {
     pub normal: glam::Vec3,

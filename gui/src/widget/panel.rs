@@ -1,4 +1,4 @@
-use ethel::{Column, IndirectIndex, Resolution};
+use ethel::{Column, IndirectIndex, Resolution, Table};
 use janus::Cursor;
 
 use crate::{
@@ -48,23 +48,17 @@ pub enum FloatState {
     Released,
 }
 
-ethel::table_spec! {
-    struct InterfacePanel {
-        root_rvid: WidgetId;
-
-        hidden: bool;
-
-        // index in InterfaceFloatData table
-        floating: Option<IndirectIndex>;
-    }
+#[derive(Debug, Clone, Copy, Default, Table)]
+pub struct WdPanel {
+    pub root_id: WidgetId,
+    pub floating_id: Option<IndirectIndex>,
 }
 
-ethel::table_spec! {
-    struct InterfaceFloatData {
-        grab_area: FloatGrabArea;
-        offset: glam::Vec2;
-        state: FloatState;
-    }
+#[derive(Debug, Clone, Copy, Default, Table)]
+pub struct WdFloats {
+    pub grab_area: FloatGrabArea,
+    pub offset: glam::Vec2,
+    pub state: FloatState,
 }
 
 impl InterfaceSystem {
@@ -75,7 +69,7 @@ impl InterfaceSystem {
     /// re-evaluation (with [`Self::evaluate_layout_node`]), if any.
     pub fn process_floating(&mut self, cursor: &Cursor) -> Option<WidgetId> {
         let panels_count = self.data.panels.len();
-        let float_ids = &self.data.panels.floating;
+        let float_ids = &self.data.panels.floating_id;
 
         let (x, y, dx, dy) = {
             let c = cursor.current_f32();
@@ -85,15 +79,15 @@ impl InterfaceSystem {
 
         for i in (1..panels_count).rev() {
             if let Some(float_id) = float_ids[i]
-                && let Some(fdid) = self.data.floating.solve_indirect(float_id)
+                && let Some(fdid) = self.data.floating.try_solve(float_id)
             {
                 let fdid = fdid.as_index();
-                let roots = &self.data.panels.root_rvid;
+                let roots = &self.data.panels.root_id;
                 let float_bounds = &self.data.floating.grab_area;
                 let float_offset = &mut self.data.floating.offset;
                 let float_state = &mut self.data.floating.state;
 
-                let root = self.data.commons.solve_indirect(roots[i].0).unwrap();
+                let root = self.data.commons.try_solve(roots[i].0).unwrap();
                 let layouts = &mut self.data.commons.layout_options;
                 let interact = self.data.commons.interaction_data[root.as_index()];
 
@@ -161,10 +155,9 @@ impl InterfaceSystem {
     pub fn make_panel(
         &mut self,
         id: WidgetId,
-        hidden: bool,
         float_params: Option<FloatPanelOptions>,
     ) -> Result<IndirectIndex, WidgetError> {
-        if let Some(commons_id) = self.data.commons.solve_indirect(id.0) {
+        if let Some(commons_id) = self.data.commons.try_solve(id.0) {
             self.assert_null_archetype(commons_id)?;
 
             let float_id = float_params.map(|params| {
@@ -183,7 +176,7 @@ impl InterfaceSystem {
                     .insert((params.grab_area, glam::Vec2::ZERO, FloatState::Idle))
             });
 
-            let panel_element = (id, hidden, float_id);
+            let panel_element = (id, float_id);
             let panel_id = self.data.panels.insert(panel_element);
             self.data.commons.archetype[commons_id.as_index()] = ComponentKind::Panel(panel_id);
             Ok(panel_id)

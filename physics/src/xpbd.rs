@@ -72,8 +72,12 @@ pub struct XpbdLatticeBuilder {
     stack: Vec<u32>,
 }
 impl XpbdLatticeBuilder {
-    pub fn new() -> Self {
-        Self::default()
+    pub const fn new() -> Self {
+        Self {
+            nodes: Vec::new(),
+            links: Vec::new(),
+            stack: Vec::new(),
+        }
     }
 
     pub fn with_capacity(capacity: usize) -> Self {
@@ -656,7 +660,7 @@ impl XpbdSolver {
         if self.allow_breaking {
             self.broken_links.iter().for_each(|&handle| {
                 if self.clear_degenerate_nodes {
-                    if let Some(id) = constraint_table.solve_indirect(handle) {
+                    if let Some(id) = constraint_table.try_solve(handle) {
                         let [a, b] = constraint_table.constraints().relations[id.as_index()];
 
                         // delete node if this deleted constraint was their last
@@ -781,8 +785,8 @@ impl XpbdSolver {
             .zip(rest_lengths)
             .zip(lambdas)
         {
-            let i_a = node_table.solve_indirect(ab[0]).unwrap();
-            let i_b = node_table.solve_indirect(ab[1]).unwrap();
+            let i_a = node_table.try_solve(ab[0]).unwrap();
+            let i_b = node_table.try_solve(ab[1]).unwrap();
 
             let nodes = node_table.nodes();
             let inv_mass = nodes.inv_masses;

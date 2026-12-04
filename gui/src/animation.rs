@@ -1,4 +1,4 @@
-use ethel::{Column, DirectIndex, IndirectIndex};
+use ethel::{Column, DirectIndex, IndirectIndex, Table};
 use janus::DeltaTime;
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -201,17 +201,16 @@ pub type Offset = glam::Vec2;
 pub type Rotation = f32;
 pub type Scale = f32;
 
-ethel::table_spec! {
-    struct AnimationData {
-        offsets   : AnimationProp<Offset>;
-        rotations : AnimationProp<Rotation>;
-        scales    : AnimationProp<Scale>;
-    }
+#[derive(Debug, Clone, Copy, Default, Table)]
+pub struct WdAnimation {
+    pub offsets: AnimationProp<Offset>,
+    pub rotations: AnimationProp<Rotation>,
+    pub scales: AnimationProp<Scale>,
 }
 
 #[derive(Debug)]
 pub struct AnimationManager {
-    data: AnimationDataRowTable,
+    data: WdAnimationTable,
 }
 impl AnimationManager {
     pub fn delete_handle(&mut self, handle: IndirectIndex) {
@@ -232,7 +231,7 @@ impl AnimationManager {
     ) {
         let index = self
             .data
-            .solve_indirect(handle)
+            .try_solve(handle)
             .expect("invalid animation handle")
             .as_index();
         let prop = &mut self.data.offsets[index];
@@ -249,7 +248,7 @@ impl AnimationManager {
     ) {
         let index = self
             .data
-            .solve_indirect(handle)
+            .try_solve(handle)
             .expect("invalid animation handle")
             .as_index();
         let prop = &mut self.data.rotations[index];
@@ -266,7 +265,7 @@ impl AnimationManager {
     ) {
         let index = self
             .data
-            .solve_indirect(handle)
+            .try_solve(handle)
             .expect("invalid animation handle")
             .as_index();
         let prop = &mut self.data.scales[index];
@@ -295,8 +294,8 @@ impl AnimationManager {
         Self::update_array(&mut self.data.scales[1..], delta);
     }
 
-    pub fn solve_indirect(&self, id: IndirectIndex) -> Option<DirectIndex> {
-        self.data.solve_indirect(id)
+    pub fn try_solve(&self, id: IndirectIndex) -> Option<DirectIndex> {
+        self.data.try_solve(id)
     }
 
     pub fn offset(&self, did: DirectIndex) -> Option<Offset> {
@@ -320,11 +319,11 @@ impl AnimationManager {
             .map(AnimationProp::current_value)
     }
 
-    pub fn data(&self) -> &AnimationDataRowTable {
+    pub fn table(&self) -> &WdAnimationTable {
         &self.data
     }
 
-    pub fn data_mut(&mut self) -> &mut AnimationDataRowTable {
+    pub fn table_mut(&mut self) -> &mut WdAnimationTable {
         &mut self.data
     }
 }

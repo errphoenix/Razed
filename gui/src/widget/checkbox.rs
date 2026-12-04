@@ -1,4 +1,4 @@
-use ethel::{Column, IndirectIndex, Resolution};
+use ethel::{Column, IndirectIndex, Resolution, Table};
 use janus::StringHash;
 
 use crate::{
@@ -7,11 +7,10 @@ use crate::{
     declare::{UiCheckbox, UiNodeStack},
 };
 
-ethel::table_spec! {
-    struct InterfaceCheckbox {
-        value: bool;
-        sync_handle: Option<StringHash>;
-    }
+#[derive(Debug, Clone, Copy, Default, Table)]
+pub struct WdCheckbox {
+    pub value: bool,
+    pub sync_handle: Option<StringHash>,
 }
 
 impl InterfaceSystem {
@@ -29,7 +28,7 @@ impl InterfaceSystem {
         starting_value: bool,
         sync_handle: Option<StringHash>,
     ) -> Result<IndirectIndex, WidgetError> {
-        if let Some(commons_id) = self.data.commons.solve_indirect(root_id.0) {
+        if let Some(commons_id) = self.data.commons.try_solve(root_id.0) {
             self.assert_null_archetype(commons_id)?;
             let checkbox_element = (starting_value, sync_handle);
             let checkbox_id = self.data.checkboxes.insert(checkbox_element);

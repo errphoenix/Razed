@@ -1,4 +1,4 @@
-use ethel::{Column, IndirectIndex, Resolution};
+use ethel::{Column, IndirectIndex, Resolution, Table};
 
 use crate::{
     CommonWidgetOptions, ComponentKind, ElementOptions, HasOptions, InteractableCallback,
@@ -9,12 +9,10 @@ use crate::{
 pub type ButtonCallbackCtx = InteractionTime;
 pub type ButtonCallback = InteractableCallback<ButtonCallbackCtx>;
 
-ethel::table_spec! {
-    struct InterfaceButton {
-        // handle in text table
-        text_id: IndirectIndex;
-        callback: ButtonCallback;
-    }
+#[derive(Debug, Clone, Copy, Default, Table)]
+pub struct WdButton {
+    pub text_id: IndirectIndex,
+    pub callback: ButtonCallback,
 }
 
 impl InterfaceSystem {
@@ -33,7 +31,7 @@ impl InterfaceSystem {
         text_id: IndirectIndex,
         callback: ButtonCallback,
     ) -> Result<IndirectIndex, WidgetError> {
-        if let Some(commons_id) = self.data.commons.solve_indirect(root_id.0) {
+        if let Some(commons_id) = self.data.commons.try_solve(root_id.0) {
             self.assert_null_archetype(commons_id)?;
             let button_element = (text_id, callback);
             let button_id = self.data.buttons.insert(button_element);

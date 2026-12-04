@@ -9,33 +9,32 @@ pub mod text;
 use std::{collections::HashMap, fmt::Debug};
 
 pub use button::{
-    Button, ButtonCallback, ButtonCallbackCtx, ButtonOptions, InterfaceButtonRowTable,
-    InterfaceButtonRowTableView,
+    Button, ButtonCallback, ButtonCallbackCtx, ButtonOptions, WdButton, WdButtonMut, WdButtonRef,
+    WdButtonTable,
 };
 pub use checkbox::{
-    Checkbox, CheckboxOptions, InterfaceCheckboxRowTable, InterfaceCheckboxRowTableView,
+    Checkbox, CheckboxOptions, WdCheckbox, WdCheckboxMut, WdCheckboxRef, WdCheckboxTable,
 };
 pub use dropdown::{
-    Dropdown, DropdownEntry, DropdownOptions, InterfaceDropdownRowTable,
-    InterfaceDropdownRowTableView,
+    Dropdown, DropdownEntry, DropdownOptions, WdDropdown, WdDropdownMut, WdDropdownRef,
+    WdDropdownTable,
 };
-pub use image::{Image, ImageOptions, InterfaceImageRowTable, InterfaceImageRowTableView};
+pub use image::{Image, ImageOptions, WdImage, WdImageMut, WdImageRef, WdImageTable};
 use janus::StringHash;
 pub use panel::{
-    FloatGrabArea, FloatPanelOptions, FloatState, InterfaceFloatDataRowTable,
-    InterfaceFloatDataRowTableView, InterfacePanelRowTable, InterfacePanelRowTableView, Panel,
-    PanelOptions,
+    FloatGrabArea, FloatPanelOptions, FloatState, Panel, PanelOptions, WdFloats, WdFloatsMut,
+    WdFloatsRef, WdFloatsTable, WdPanel, WdPanelMut, WdPanelRef, WdPanelTable,
 };
 pub use slider::{
-    InterfaceSliderRowTable, InterfaceSliderRowTableView, Slider, SliderCallback,
-    SliderCallbackCtx, SliderOptions,
+    Slider, SliderCallback, SliderCallbackCtx, SliderOptions, WdSlider, WdSliderMut, WdSliderRef,
+    WdSliderTable,
 };
 pub use text::{
-    InterfaceTextRowTable, InterfaceTextRowTableView, Text, TextContents, TextNode, TextOptions,
+    Text, TextContents, TextNode, TextOptions, WdText, WdTextMut, WdTextRef, WdTextTable,
 };
 
 use crate::{Box2d, InterfaceData, LayoutOptions, TaffyNodeId, env::UiEnv, look::LookId};
-use ethel::{Column, IndirectIndex, Resolution};
+use ethel::{Column, IndirectIndex, Resolution, Table};
 
 #[derive(Clone, Copy, Default, Debug)]
 pub struct InteractionTime {
@@ -205,25 +204,25 @@ impl From<LayoutDisplayModeVisible> for taffy::Display {
     }
 }
 
-ethel::table_spec! {
-    struct InterfaceCommon {
-        archetype: ComponentKind;
-        look: LookId;
+#[derive(Debug, Clone, Default, Table)]
+pub struct WdCommon {
+    pub archetype: ComponentKind,
+    pub look: LookId,
 
-        parent: WidgetId;
-        taffy_id: TaffyNodeId;
+    pub parent: WidgetId,
+    pub(crate) taffy_id: TaffyNodeId,
 
-        layout_options: LayoutOptions;
-        layer: u32;
-        visible: bool;
-        restore_display: LayoutDisplayModeVisible;
+    #[borrowed]
+    pub layout_options: LayoutOptions,
+    pub layer: u32,
+    pub visible: bool,
+    pub restore_display: LayoutDisplayModeVisible,
 
-        // feedback values from taffy tree after evaluation
-        feedback_anchor: glam::Vec2; // top left corner
-        feedback_bounds: Box2d;
+    // feedback values from taffy tree after evaluation
+    pub feedback_anchor: glam::Vec2, // top left corner
+    pub feedback_bounds: Box2d,
 
-        interaction_data: InteractionData;
-    }
+    pub interaction_data: InteractionData,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -413,7 +412,7 @@ impl RelationGraph {
         let removed = &self.removed_widgets;
         for &id in removed {
             data.buttons.free(IndirectIndex::default());
-            if let Some(did) = data.commons.solve_indirect(id.0) {
+            if let Some(did) = data.commons.try_solve(id.0) {
                 let archetype = data.commons.archetype[did.as_index()];
                 match archetype {
                     ComponentKind::Null => {}
