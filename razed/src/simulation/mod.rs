@@ -21,7 +21,7 @@ use crate::{
     render::{RenderGroup, geometry::FragmentDomains, graphics::RenderStats},
     simulation::{
         cage::CageSystem,
-        debris::{DebrisSystem, MotionAccumulator},
+        debris::{Debris, DebrisSystem},
         fragment::FragmentSystem,
         lattice::LatticeSystem,
         settings::Settings,
@@ -41,7 +41,6 @@ use ethel::{
         time::AccumulationWindow,
     },
 };
-use glam::Vec4Swizzles;
 use gui::{
     InterfaceSystem,
     text::{GlyphAtlas, GlyphRaster},

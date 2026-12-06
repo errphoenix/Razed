@@ -188,7 +188,6 @@ pub struct DebrisSystem {
     rubber_volume_stage: RubberVolumeStage,
     rubber: RubberTable,
 }
-
 impl Default for DebrisSystem {
     fn default() -> Self {
         Self {
@@ -306,7 +305,7 @@ impl DebrisSystem {
     }
 
     pub fn hash_debris(&mut self) {
-        self.hashed.clear();
+        self.hashed.clear_buckets();
 
         let pos = self.data.position_view();
         let bounds = self.data.volume_view();
@@ -323,7 +322,6 @@ impl DebrisSystem {
         // register pending static entites
         for RubberStaticEntity { data, handle } in self.rubber_volume_stage.drain() {
             let volume_id = self.physics.add_static_volume(data.position, data.volume);
-
             let direct = self.rubber.solve(handle);
             self.rubber.volume_id[direct.as_index()] = volume_id;
         }
@@ -376,11 +374,10 @@ impl DebrisSystem {
                             rubber.clear();
                             if let Some(bucket) = static_hash.get(cell) {
                                 bucket.iter().for_each(|i| {
-                                    if let Some(direct) = self.rubber.try_solve(*i) {
-                                        let position = static_data.position[direct.as_index()];
-                                        let volume = static_data.volume[direct.as_index()];
-                                        rubber.push(RubberStaticData { position, volume });
-                                    }
+                                    let direct = self.rubber.solve(*i);
+                                    let position = static_data.position[direct.as_index()];
+                                    let volume = static_data.volume[direct.as_index()];
+                                    rubber.push(RubberStaticData { position, volume });
                                 });
                             }
 
@@ -392,16 +389,14 @@ impl DebrisSystem {
                                 let id0 = debris.direct_indices[i];
 
                                 // static body needs no id
-                                let id1 = DirectIndex::default();
-
+                                const RBID_STATIC: DirectIndex = DirectIndex::null(0);
                                 for &RubberStaticData {
                                     position: p1,
                                     volume: v1,
                                 } in rubber
                                 {
-                                    result.extend(::physics::collision::detect_sphere(
-                                        p0, p1, v0, v1, id0, id1,
-                                    ));
+                                    use ::physics::collision::detect_sphere;
+                                    result.extend(detect_sphere(p0, p1, v0, v1, id0, RBID_STATIC));
                                 }
                             }
                         }
@@ -482,28 +477,24 @@ impl DebrisSystem {
         }
 
         self.trash_buffer.drain(..).for_each(|debris_id| {
-            if debris_id.as_int() == 0 {
-                return;
-            }
-            if let Some(direct) = self.data.try_solve(debris_id) {
-                let position = self.data.position[direct.as_index()];
-                let rotation = self.data.rotation[direct.as_index()];
-                let volume = self.data.volume[direct.as_index()];
-                let age = self.data.age[direct.as_index()];
-                let mesh_id = self.data.mesh_id[direct.as_index()];
+            let direct = self.data.solve(debris_id);
+            let position = self.data.position[direct.as_index()];
+            let rotation = self.data.rotation[direct.as_index()];
+            let volume = self.data.volume[direct.as_index()];
+            let age = self.data.age[direct.as_index()];
+            let mesh_id = self.data.mesh_id[direct.as_index()];
 
-                let rubber_data = (
-                    age,
-                    position,
-                    rotation,
-                    volume,
-                    mesh_id,
-                    IndirectIndex::default(),
-                );
-                let handle = self.rubber.insert(rubber_data);
-                self.rubber_volume_stage.push(position, volume, handle);
-                self.data.free(debris_id);
-            }
+            let rubber_data = (
+                age,
+                position,
+                rotation,
+                volume,
+                mesh_id,
+                IndirectIndex::default(), // set later, see simulate_bodies()
+            );
+            let handle = self.rubber.insert(rubber_data);
+            self.rubber_volume_stage.push(position, volume, handle);
+            self.data.free(debris_id);
         });
     }
 
