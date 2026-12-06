@@ -127,9 +127,6 @@ pub struct State {
     /// Mapping between fragment direct index and the **RENDERABLE** index
     frag_map: Vec<u32>,
 
-    /// Selected lattice link id
-    dead_fragments: Vec<IndirectIndex>,
-
     pub frag_volumes: FragmentMeshVolumes,
     pub frag_meshmap: FxSpatialHash<ethel::mesh::Id>,
 
@@ -161,7 +158,6 @@ impl Default for State {
             fragments: Default::default(),
             debris: Default::default(),
             frag_map: Default::default(),
-            dead_fragments: Default::default(),
             frag_volumes: Default::default(),
             frag_meshmap: Default::default(),
             local_keyev_buf: Default::default(),
@@ -640,6 +636,9 @@ impl ethel::StateHandler<FrameDataBuffers, RenderGroup> for State {
             }
         }
 
+        self.process_fragment_damage();
+        self.release_debris_bodies();
+
         self.damage_sys.propagate_damage(
             &mut self.fragments,
             &mut self.debris,
@@ -674,18 +673,6 @@ impl ethel::StateHandler<FrameDataBuffers, RenderGroup> for State {
                 self.debris.freeze_old_debris(delta);
             }
         });
-
-        // synchronizes lattice and cage damage to fragments.
-        // then, dead fragments are released as new debris entites.
-        // process_fragment_damage and release_debris_bodies must be
-        // called subsequently, as the first writes direct, unstable
-        // indices to a buffer, and the second uses that buffer directly.
-        // no (mutable) operations involving fragments should occur between
-        // these two, as it may make the direct indices invalid.
-        self.process_fragment_damage();
-        self.release_debris_bodies();
-        // dead fragments are deleted after debris is created
-        self.delete_disabled_fragments();
 
         self.profiler.capture_duration("debris_hash", || {
             self.debris.hash_debris();
@@ -879,125 +866,58 @@ impl State {
     //     }
     // }
 
-    fn delete_disabled_fragments(&mut self) {
-        {
-            let disabled_frags = self.fragments.frame_disabled_frags();
-            let handles = self.fragments.data().handles();
-            for index in disabled_frags {
-                let h = handles[index.as_index()];
-                self.dead_fragments.push(h);
-            }
-        }
-
-        self.fragments.data_mut().free_many(&self.dead_fragments);
-        self.dead_fragments.clear();
-    }
-
+    /// Also frees the fragments before creating new debris.
     fn release_debris_bodies(&mut self) {
-        let disabled_frags = self.fragments.frame_disabled_frags();
-        let count = self.fragments.frame_disabled_frags_count();
-        if count > 0 {
-            struct DebrisData {
-                position: glam::Vec3,
-                rotation: glam::Quat,
-                velocity: glam::Vec3,
-                ang_velocity: glam::Vec3,
-                forces: glam::Vec3,
-                torque: glam::Vec3,
-                mass: f32,
-                mesh_id: ethel::mesh::Id,
-            }
+        let dead = Vec::from_iter(self.fragments.frame_dead_fragments());
+        for bii in dead {
+            let fragment = self.fragments.data.free_item(bii.indirect());
+            self.cage.delete_cage(fragment.deformation_cage);
 
-            let mut buffer = Vec::<DebrisData>::with_capacity(count);
-            for &frag_index in disabled_frags {
-                if frag_index.as_int() == 0 {
-                    continue;
-                }
-
-                let data = self.fragments.data();
-
-                let cage_id = data.deformation_cage[frag_index.as_index()];
-                self.cage.delete_cage(cage_id);
-
-                let mesh_id = data.mesh_id[frag_index.as_index()];
-                let b_position = data.bind_position[frag_index.as_index()].xyz();
-                let mass_coeff = data.mass_coeff[frag_index.as_index()];
-                let integrity = data.integrity[frag_index.as_index()];
-
+            let position = fragment.real_position;
+            let rotation = fragment.sync_rotation;
+            let mesh_id = fragment.mesh_id;
+            let mass = {
                 // 25% of mass is variable depending on fragment's integrity
-                const VARIABLE_MASS: f32 = 0.25;
-                let mass_nonvar = mass_coeff * (1.0 - VARIABLE_MASS);
-                let mass_integvar = mass_coeff * VARIABLE_MASS * integrity;
-                let mass = mass_nonvar + mass_integvar;
+                const VAR_MASS: f32 = 0.25;
+                const NONVAR_MASS: f32 = 1.0 - VAR_MASS;
+                let mass_nonvar = fragment.mass_coeff * NONVAR_MASS;
+                let mass_var = fragment.mass_coeff * VAR_MASS * fragment.integrity;
+                mass_nonvar + mass_var
+            };
 
-                let mut inherit_v = glam::Vec3::ZERO;
-                let mut inherit_a = glam::Vec3::ZERO;
-                let mut inherit_av = glam::Vec3::ZERO;
-                {
-                    let lattice = self.lattice.nodes();
-                    let parents = data.parents[frag_index.as_index()];
-                    let weights = data.parents_weights[frag_index.as_index()];
-                    parents.iter().zip(weights).for_each(|(id, w)| {
-                        let velocity = lattice.velocity(*id);
-                        let forces = lattice.forces(*id);
-                        inherit_v += velocity * w;
-                        inherit_a += forces * w;
+            let mut velocity = RbVelocity::default();
+            let mut forces = glam::Vec3::ZERO;
+            {
+                let lattice = self.lattice.nodes();
+                let parents = fragment.parents;
+                let weights = fragment.parents_weights;
+                parents.iter().zip(weights).for_each(|(&id, w)| {
+                    let node_velocity = lattice.velocity(id);
+                    velocity.linear += node_velocity * w;
+                    forces += lattice.forces(id) * w;
 
-                        let p = lattice.current_pos(*id);
-                        let contact = p.midpoint(b_position);
-                        inherit_av += contact.cross(velocity) * w;
-                    });
-                }
-
-                let held_velocity = data.held_force[frag_index.as_index()] * mass_coeff;
-                const INHERIT_AV_COEFF: f32 = 0.01;
-                const INHERIT_HV_COEFF: f32 = 1.25;
-                inherit_av *= INHERIT_AV_COEFF;
-                inherit_v += held_velocity * INHERIT_HV_COEFF;
-
-                let position = data.real_position[frag_index.as_index()];
-                let rotation = data.sync_rotation[frag_index.as_index()];
-
-                buffer.push(DebrisData {
-                    position,
-                    rotation,
-                    velocity: inherit_v,
-                    ang_velocity: inherit_av,
-                    forces: inherit_a,
-                    torque: glam::Vec3::ZERO,
-                    mass,
-                    mesh_id,
+                    let p = lattice.current_pos(id);
+                    let contact = p.midpoint(position);
+                    velocity.angular += contact.cross(node_velocity) * w;
                 });
             }
 
-            buffer.drain(..).for_each(
-                |DebrisData {
-                     position,
-                     rotation,
-                     ang_velocity,
-                     velocity,
-                     forces,
-                     torque,
-                     mass,
-                     mesh_id,
-                 }| {
-                    let volume = self.frag_volumes.get(mesh_id).unwrap();
-                    self.debris.data_mut().insert((
-                        0.0,
-                        position,
-                        rotation,
-                        RbVelocity::new(velocity, ang_velocity),
-                        forces,
-                        torque,
-                        mass,
-                        glam::Mat3::IDENTITY,
-                        glam::Mat3::IDENTITY,
-                        volume,
-                        MotionAccumulator::default(),
-                        mesh_id,
-                    ));
-                },
-            );
+            let volume = self
+                .frag_volumes
+                .get(mesh_id)
+                .expect("no matching volume for mesh id");
+
+            let debris = Debris {
+                position,
+                rotation,
+                velocity,
+                forces,
+                mass,
+                mesh_id,
+                volume,
+                ..Default::default()
+            };
+            self.debris.data.insert(debris);
         }
     }
 
@@ -1007,7 +927,6 @@ impl State {
             // self.deforms.sync_lattice_damage(damaged_nodes);
             // self.deforms.delete_dead_points();
 
-            self.fragments.clear_damage_buffer();
             self.fragments.sync_lattice_damage(damaged_nodes);
         });
     }

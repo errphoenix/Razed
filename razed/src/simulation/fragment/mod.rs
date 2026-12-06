@@ -74,6 +74,17 @@ impl UninitFragment {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct FragmentBiIndex(pub IndirectIndex, pub DirectIndex);
+impl FragmentBiIndex {
+    pub const fn indirect(self) -> IndirectIndex {
+        self.0
+    }
+    pub const fn direct(self) -> DirectIndex {
+        self.1
+    }
+}
+
 #[derive(Debug)]
 pub struct FragmentSystem {
     pub(crate) data: FragmentTable,
@@ -86,8 +97,8 @@ pub struct FragmentSystem {
 
     /// per-frame list of damaged fragments from nodes
     /// these are the fragments' direct indices (unstable)
-    damaged_frame: Vec<(DirectIndex, DamagedNode)>,
-    disabled_frame: FxHashSet<DirectIndex>,
+    frame_damaged: Vec<(FragmentBiIndex, DamagedNode)>,
+    frame_dead: FxHashSet<FragmentBiIndex>,
 }
 impl Default for FragmentSystem {
     fn default() -> Self {
@@ -100,8 +111,8 @@ impl FragmentSystem {
             data: FragmentTable::new(),
             hashed: FxLsSpatialHash::new(super::HASH_RESOLUTION),
             uninitialised: Vec::new(),
-            damaged_frame: Vec::new(),
-            disabled_frame: FxHashSet::default(),
+            frame_damaged: Vec::new(),
+            frame_dead: FxHashSet::default(),
             // account for degenerate
             node_map: vec![Vec::new()],
         }
@@ -141,13 +152,8 @@ impl FragmentSystem {
         self.node_map.clear();
     }
 
-    pub fn clear_damage_buffer(&mut self) {
-        self.disabled_frame.clear();
-        self.damaged_frame.clear();
-    }
-
     /// Synchronise stable indirect indices `broken_ids` of constraints and
-    /// [`degenerate_nodes`] with fragments state.
+    /// degenerate nodes with fragments state.
     pub fn sync_lattice_damage(&mut self, broken_nodes: &[DamagedNode]) {
         for &node in broken_nodes {
             for &frag_id in &self.node_map[node.id.as_index()] {
@@ -156,7 +162,8 @@ impl FragmentSystem {
                 }
 
                 if let Some(direct) = self.data.try_solve(frag_id) {
-                    self.damaged_frame.push((direct, node));
+                    let bii = FragmentBiIndex(frag_id, direct);
+                    self.frame_damaged.push((bii, node));
                 }
             }
         }
@@ -165,21 +172,21 @@ impl FragmentSystem {
         let parents = &mut self.data.parents;
         let weights = &mut self.data.parents_weights;
 
-        self.damaged_frame.drain(..).for_each(
+        self.frame_damaged.drain(..).for_each(
             |(
-                frag_idx,
+                bii,
                 DamagedNode {
                     id: node_id,
                     constraints_left,
                 },
             )| {
                 if constraints_left == 0 {
-                    self.disabled_frame.insert(frag_idx);
+                    self.frame_dead.insert(bii);
                     return;
                 }
 
-                let parents = unsafe { parents.get_unchecked_mut(frag_idx.as_index()) };
-                let weights = unsafe { weights.get_unchecked_mut(frag_idx.as_index()) };
+                let parents = &mut parents[bii.direct().as_index()];
+                let weights = &mut weights[bii.direct().as_index()];
                 let mut empty_weight = 0.0;
 
                 parents
@@ -198,7 +205,7 @@ impl FragmentSystem {
 
                 let active_count = parents.iter().filter(|id| id.as_int() != 0).count();
                 if active_count < MIN_CLUSTER_SIZE as usize {
-                    self.disabled_frame.insert(frag_idx);
+                    self.frame_dead.insert(bii);
                 }
             },
         );
@@ -240,28 +247,33 @@ impl FragmentSystem {
         &mut self.hashed
     }
 
-    /// Return a slice containing the *direct indices* of all fragments
-    /// damaged in the last frame.
+    /// Return a slice containing the indirect **and** direct indices  of all
+    /// fragments damaged in the last frame.
     ///
-    /// Each entry is a tuple that contains the fragment index first, then the
-    /// node ID it was broken off of.
-    ///
-    /// Note: this returns **direct indices**; these are the direct element
-    /// indices inside of the fragments table. These are not stable handles.
-    ///
-    /// These are unstable and may be invalidated on the next frame; they are
-    /// intended for use only during the same frame this was populated in and
-    /// before any operation that might add/remove elements to the table.
-    pub fn frame_damaged_fragments(&self) -> &[(DirectIndex, DamagedNode)] {
-        &self.damaged_frame
+    /// The direct index part of [`FragmentBiIndex`] was retrieved at the time
+    /// the damage was registered, so may no lonegr be valid by now unless you
+    /// are using it in the same frame as the damage was registered and no
+    /// `free` operations occurred in the [`Fragment`] table since then.
+    pub fn frame_damaged_fragments(&self) -> &[(FragmentBiIndex, DamagedNode)] {
+        &self.frame_damaged
     }
 
-    pub fn frame_disabled_frags_count(&self) -> usize {
-        self.disabled_frame.len()
-    }
-
-    pub fn frame_disabled_frags(&self) -> impl Iterator<Item = &DirectIndex> {
-        self.disabled_frame.iter()
+    /// Drains the current list of disabled fragments during the last frame.
+    ///
+    /// Returns a [`Drain`](std::collections::hash_set::Drain) iterator over
+    /// [`FragmentBiIndex`], which containts both the indirect **and** direct
+    /// index of each dead fragment.
+    ///
+    /// See [`frame_damaged_fragments`](Self::frame_damaged_fragments) for
+    /// additional info.
+    ///
+    /// Note that **all dead fragments still live in the [`Fragments`] table**,
+    /// this function drains the dead fragments buffer specifically because
+    /// they are meant to be `free`'d and forgotten.
+    pub fn frame_dead_fragments(
+        &'_ mut self,
+    ) -> std::collections::hash_set::Drain<'_, FragmentBiIndex> {
+        self.frame_dead.drain()
     }
 
     const VOXEL_NEIGHBOR_QUERY_RADIUS: u32 = 12;

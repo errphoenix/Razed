@@ -139,31 +139,32 @@ impl LatticeSystem {
 
     pub fn register_dead_nodes(&mut self) {
         for id in self.solver.broken_links() {
-            let index = self.links().solve(*id);
-            let [node_a, node_b] = *unsafe {
-                self.links()
-                    .relation_slice()
-                    .get_unchecked(index.as_index())
-            };
+            if let Some(index) = self.links().try_solve(*id) {
+                let [node_a, node_b] = *unsafe {
+                    self.links()
+                        .relation_slice()
+                        .get_unchecked(index.as_index())
+                };
 
-            let (n_a, n_b) = {
-                let da = self.nodes.solve(node_a);
-                let db = self.nodes.solve(node_b);
+                let (n_a, n_b) = {
+                    let da = self.nodes.solve(node_a);
+                    let db = self.nodes.solve(node_b);
 
-                let n_a = &mut self.nodes.constraint_count[da.as_index()];
-                *n_a -= 1;
-                let n_a = *n_a;
-                let n_b = &mut self.nodes.constraint_count[db.as_index()];
-                *n_b -= 1;
-                let n_b = *n_b;
+                    let n_a = &mut self.nodes.constraint_count[da.as_index()];
+                    *n_a -= 1;
+                    let n_a = *n_a;
+                    let n_b = &mut self.nodes.constraint_count[db.as_index()];
+                    *n_b -= 1;
+                    let n_b = *n_b;
 
-                (n_a, n_b)
-            };
+                    (n_a, n_b)
+                };
 
-            let vec = &mut self.damaged_nodes_data;
-            let hash = &mut self.damaged_nodes_hash;
-            Self::register_node_damage(vec, hash, node_a, n_a);
-            Self::register_node_damage(vec, hash, node_b, n_b);
+                let vec = &mut self.damaged_nodes_data;
+                let hash = &mut self.damaged_nodes_hash;
+                Self::register_node_damage(vec, hash, node_a, n_a);
+                Self::register_node_damage(vec, hash, node_b, n_b);
+            }
         }
     }
 
