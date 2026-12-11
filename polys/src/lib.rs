@@ -16,9 +16,14 @@ pub trait Line {
     fn end_point(&self) -> glam::Vec3;
     fn origin(&self) -> glam::Vec3;
     fn middle(&self) -> glam::Vec3;
+
+    fn at(&self, t: f32) -> glam::Vec3 {
+        self.origin() + self.length() * t
+    }
 }
 
 pub trait LineSub {
+    /// Equivalent to [`Line::at`]
     fn sub_start(self, scale: f32) -> Self;
     fn sub_end(self, scale: f32) -> Self;
     fn sub_center(self, scale: f32) -> Self;
@@ -209,6 +214,12 @@ const fn impl_line_segment_to_ray(segment: LineSegment) -> LineRay {
     LineRay::new(segment.a, segment.length())
 }
 
+pub trait ConstFace<const SIZE: usize>: Face {
+    fn to_poly(&self, vertices: &[glam::Vec3]) -> Polyn<SIZE> {
+        Polyn::new(std::array::from_fn(|index| vertices[index]))
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 pub struct QuadFace {
     pub a: u32,
@@ -277,12 +288,26 @@ impl Face for QuadFace {
         self.into_iter()
     }
 }
+impl ConstFace<4> for QuadFace {}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 pub struct TriFace {
     pub a: u32,
     pub b: u32,
     pub c: u32,
+}
+impl TriFace {
+    pub const fn as_poly(&self, vertices: &[glam::Vec3]) -> Triangle {
+        Triangle::new([
+            vertices[self.a as usize],
+            vertices[self.b as usize],
+            vertices[self.c as usize],
+        ])
+    }
+
+    pub fn as_poly_alloc(&self, vertices: &[glam::Vec3]) -> PolyDyn {
+        self.as_poly(vertices).to_alloc()
+    }
 }
 impl From<[u32; 3]> for TriFace {
     fn from(value: [u32; 3]) -> Self {
@@ -327,6 +352,7 @@ impl Face for TriFace {
         self.into_iter()
     }
 }
+impl ConstFace<3> for QuadFace {}
 
 pub trait Face: std::ops::Index<usize, Output = u32> + Clone {
     fn len(&self) -> usize;
@@ -334,6 +360,14 @@ pub trait Face: std::ops::Index<usize, Output = u32> + Clone {
     fn into_alloc(self) -> Vec<u32>;
 
     fn iter_indices(&self) -> impl std::iter::Iterator<Item = u32>;
+
+    fn to_poly_alloc(&self, vertices: &[glam::Vec3]) -> PolyDyn {
+        PolyDyn::from_alloc(
+            self.iter_indices()
+                .map(|index| vertices[index as usize])
+                .collect::<Box<_>>(),
+        )
+    }
 }
 impl<const N: usize> Face for [u32; N] {
     fn len(&self) -> usize {
@@ -408,6 +442,81 @@ impl<F: Face> Facen<F> {
         }
     }
 }
+impl<const SIZE: usize, F: Face> ConstFace<SIZE> for Facen<F> where F: ConstFace<SIZE> {}
+
+#[derive(Clone, Debug, Default)]
+pub struct PolyDyn(Vec<glam::Vec3>);
+impl PolyDyn {
+    pub fn from_alloc(alloc: Box<[glam::Vec3]>) -> Self {
+        Self(alloc.to_vec())
+    }
+
+    pub fn new(points: &[glam::Vec3]) -> Self {
+        Self(points.to_vec())
+    }
+
+    pub const fn is_edge(&self) -> bool {
+        self.0.len() == 2
+    }
+
+    pub const fn is_triangle(&self) -> bool {
+        self.0.len() == 3
+    }
+
+    pub const fn is_quad(&self) -> bool {
+        self.0.len() == 4
+    }
+
+    pub const fn is_ngon(&self) -> bool {
+        self.0.len() > 4
+    }
+}
+impl std::ops::DerefMut for PolyDyn {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+impl std::ops::Deref for PolyDyn {
+    type Target = Vec<glam::Vec3>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Polyn<const SIZE: usize>([glam::Vec3; SIZE]);
+impl<const SIZE: usize> Default for Polyn<SIZE> {
+    fn default() -> Self {
+        Self([glam::Vec3::ZERO; SIZE])
+    }
+}
+impl<const SIZE: usize> Polyn<SIZE> {
+    pub const fn new(points: [glam::Vec3; SIZE]) -> Self {
+        Self(points)
+    }
+
+    pub fn to_alloc(&self) -> PolyDyn {
+        PolyDyn::new(&self.0)
+    }
+}
+impl<const SIZE: usize> std::ops::DerefMut for Polyn<SIZE> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+impl<const SIZE: usize> std::ops::Deref for Polyn<SIZE> {
+    type Target = [glam::Vec3; SIZE];
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+pub type Edge = Polyn<2>;
+pub type Triangle = Polyn<3>;
+pub type Quad = Polyn<4>;
+pub type Ngon<const SIZE: usize> = Polyn<SIZE>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub struct Plane {
@@ -423,7 +532,7 @@ impl Plane {
 pub fn generate_sphere(radius: f32, subdiv: NonZeroU32) -> Convex<TriFace> {
     let subdiv = subdiv.get();
     let mut vertices = Vec::with_capacity((subdiv * subdiv) as usize);
-    let mut faces = Vec::new(); // dummy
+    let mut faces = Vec::new();
 
     let lat_increment = std::f32::consts::PI * 2.0 / subdiv as f32;
     let lon_increment = std::f32::consts::PI / subdiv as f32;
