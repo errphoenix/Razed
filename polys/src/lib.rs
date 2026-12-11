@@ -2,6 +2,7 @@ pub mod clip;
 pub mod convex;
 pub mod mapped;
 pub mod post_process;
+pub mod voxel;
 
 use std::num::NonZeroU32;
 
@@ -9,6 +10,204 @@ pub use mapped::*;
 pub use post_process::{compute_normals, compute_uv_cubic, compute_vertex_normals};
 
 use crate::convex::Convex;
+
+pub trait Line {
+    fn length(&self) -> glam::Vec3;
+    fn end_point(&self) -> glam::Vec3;
+    fn origin(&self) -> glam::Vec3;
+    fn middle(&self) -> glam::Vec3;
+}
+
+pub trait LineSub {
+    fn sub_start(self, scale: f32) -> Self;
+    fn sub_end(self, scale: f32) -> Self;
+    fn sub_center(self, scale: f32) -> Self;
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct LineRay {
+    pub origin: glam::Vec3,
+    pub length: glam::Vec3,
+}
+impl LineRay {
+    pub const fn new(origin: glam::Vec3, length: glam::Vec3) -> Self {
+        Self { origin, length }
+    }
+
+    pub const fn end_point(&self) -> glam::Vec3 {
+        glam::vec3(
+            self.origin.x + self.length.x,
+            self.origin.y + self.length.y,
+            self.origin.z + self.length.z,
+        )
+    }
+
+    pub const fn origin(&self) -> glam::Vec3 {
+        self.origin
+    }
+
+    pub const fn middle(&self) -> glam::Vec3 {
+        impl_line_ray_to_segment(*self).middle()
+    }
+
+    pub const fn sub_start(self, scale: f32) -> Self {
+        impl_line_segment_to_ray(impl_line_ray_to_segment(self).sub_start(scale))
+    }
+
+    pub const fn sub_end(self, scale: f32) -> Self {
+        impl_line_segment_to_ray(impl_line_ray_to_segment(self).sub_end(scale))
+    }
+
+    pub const fn sub_center(self, scale: f32) -> Self {
+        impl_line_segment_to_ray(impl_line_ray_to_segment(self).sub_center(scale))
+    }
+}
+impl Line for LineRay {
+    fn length(&self) -> glam::Vec3 {
+        self.length
+    }
+
+    fn end_point(&self) -> glam::Vec3 {
+        self.end_point()
+    }
+
+    fn origin(&self) -> glam::Vec3 {
+        self.origin
+    }
+
+    fn middle(&self) -> glam::Vec3 {
+        self.middle()
+    }
+}
+impl LineSub for LineRay {
+    fn sub_start(self, scale: f32) -> Self {
+        self.sub_start(scale)
+    }
+
+    fn sub_end(self, scale: f32) -> Self {
+        self.sub_end(scale)
+    }
+
+    fn sub_center(self, scale: f32) -> Self {
+        self.sub_center(scale)
+    }
+}
+impl From<LineSegment> for LineRay {
+    fn from(value: LineSegment) -> Self {
+        impl_line_segment_to_ray(value)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct LineSegment {
+    pub a: glam::Vec3,
+    pub b: glam::Vec3,
+}
+impl LineSegment {
+    pub const fn new(a: glam::Vec3, b: glam::Vec3) -> Self {
+        Self { a, b }
+    }
+
+    pub const fn length(&self) -> glam::Vec3 {
+        glam::vec3(
+            self.b.x - self.a.x,
+            self.b.y - self.a.y,
+            self.b.z - self.a.z,
+        )
+    }
+
+    pub const fn origin(&self) -> glam::Vec3 {
+        self.a
+    }
+
+    pub const fn end_point(&self) -> glam::Vec3 {
+        self.b
+    }
+
+    pub const fn sub_start(self, scale: f32) -> Self {
+        assert!(scale >= 0.0, "scale cannot be negative");
+        let length = self.length();
+        Self::new(
+            self.a,
+            glam::vec3(
+                self.a.x + length.x * scale,
+                self.a.y + length.y * scale,
+                self.a.z + length.z * scale,
+            ),
+        )
+    }
+
+    pub const fn sub_end(self, scale: f32) -> Self {
+        assert!(scale >= 0.0, "scale cannot be negative");
+        let length = self.length();
+        Self::new(
+            glam::vec3(
+                self.b.x - length.x * scale,
+                self.b.y - length.y * scale,
+                self.b.z - length.z * scale,
+            ),
+            self.b,
+        )
+    }
+
+    pub const fn middle(&self) -> glam::Vec3 {
+        let length = self.length();
+        let half_length = glam::vec3(length.x * 0.5, length.y * 0.5, length.z * 0.5);
+        glam::vec3(
+            self.a.x + half_length.x,
+            self.a.y + half_length.y,
+            self.a.z + half_length.z,
+        )
+    }
+
+    pub const fn sub_center(self, scale: f32) -> Self {
+        let line_a = self.sub_start(0.5 - scale * 0.5);
+        let line_b = self.sub_end(0.5 - scale * 0.5);
+        Self::new(line_a.b, line_b.a)
+    }
+}
+impl Line for LineSegment {
+    fn length(&self) -> glam::Vec3 {
+        self.length()
+    }
+
+    fn end_point(&self) -> glam::Vec3 {
+        self.b
+    }
+
+    fn origin(&self) -> glam::Vec3 {
+        self.a
+    }
+
+    fn middle(&self) -> glam::Vec3 {
+        self.middle()
+    }
+}
+impl LineSub for LineSegment {
+    fn sub_start(self, scale: f32) -> Self {
+        self.sub_start(scale)
+    }
+
+    fn sub_end(self, scale: f32) -> Self {
+        self.sub_end(scale)
+    }
+
+    fn sub_center(self, scale: f32) -> Self {
+        self.sub_center(scale)
+    }
+}
+impl From<LineRay> for LineSegment {
+    fn from(value: LineRay) -> Self {
+        impl_line_ray_to_segment(value)
+    }
+}
+
+const fn impl_line_ray_to_segment(ray: LineRay) -> LineSegment {
+    LineSegment::new(ray.origin, ray.end_point())
+}
+const fn impl_line_segment_to_ray(segment: LineSegment) -> LineRay {
+    LineRay::new(segment.a, segment.length())
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 pub struct QuadFace {
