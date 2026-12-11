@@ -12,9 +12,8 @@ pub struct BridgeVoxelFn {
     pub pier_width: u32,
     pub truss_depth: u32,
 }
-
 impl VoxelFn for BridgeVoxelFn {
-    fn pass(&self, cell: Cell) -> bool {
+    fn for_cell(&mut self, cell: Cell) -> bool {
         let width = self.width as i32;
         let height = self.height as i32;
         let depth = self.depth as i32;

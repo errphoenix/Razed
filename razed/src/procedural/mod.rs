@@ -1,9 +1,13 @@
+pub mod lattice;
 pub mod voronoi;
 pub mod voxel;
 
-use ethel::mesh::MeshStaging;
+use std::fmt::Debug;
+
+use ethel::{Cell, SpatialResolution, mesh::MeshStaging};
+use physics::Aabb;
 pub use voronoi::{CubeVoronoi, CubeVoronoiGenerator};
-pub use voxel::{VoxelGrid, VoxelGridOptions};
+pub use voxel::{VoxeliseExt, Voxels};
 
 #[allow(unused)]
 pub fn cubic_voronoi_alloc(
@@ -37,35 +41,4 @@ pub fn cubic_voronoi(
     let mut generator = CubeVoronoiGenerator::new(rand::rng(), max_shift);
     generator.generate(seeds, volume, unit, seek_range);
     generator.consolidate(out_stage_buffer)
-}
-
-pub fn voxel_grid(width: f32, height: f32, depth: f32, cell_size: f32) -> VoxelGrid {
-    VoxelGrid::new(
-        voxel::FullVoxelFn,
-        VoxelGridOptions {
-            width,
-            height,
-            depth,
-            cell_size,
-        },
-    )
-}
-
-#[allow(unused)]
-pub fn voxel_grid_by(
-    width: f32,
-    height: f32,
-    depth: f32,
-    cell_size: f32,
-    condition: impl voxel::VoxelFn + 'static,
-) -> VoxelGrid {
-    VoxelGrid::new(
-        condition,
-        VoxelGridOptions {
-            width,
-            height,
-            depth,
-            cell_size,
-        },
-    )
 }

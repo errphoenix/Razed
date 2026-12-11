@@ -11,7 +11,7 @@ pub struct CuboidVoxelFn {
     pub levels: u32,
 }
 impl VoxelFn for CuboidVoxelFn {
-    fn pass(&self, cell: Cell) -> bool {
+    fn for_cell(&mut self, cell: Cell) -> bool {
         let half_cell = Cell {
             x: (self.width * 0.5) as i32,
             y: (self.levels as f32 * self.height * 0.5) as i32,
