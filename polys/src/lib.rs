@@ -14,13 +14,13 @@ pub use post_process::{compute_normals, compute_uv_cubic, compute_vertex_normals
 use crate::convex::Convex;
 
 pub trait Line {
-    fn length(&self) -> glam::Vec3;
+    fn axis_lengths(&self) -> glam::Vec3;
     fn end_point(&self) -> glam::Vec3;
     fn origin(&self) -> glam::Vec3;
     fn middle(&self) -> glam::Vec3;
 
     fn at(&self, t: f32) -> glam::Vec3 {
-        self.origin() + self.length() * t
+        self.origin() + self.axis_lengths() * t
     }
 }
 
@@ -70,7 +70,7 @@ impl LineRay {
     }
 }
 impl Line for LineRay {
-    fn length(&self) -> glam::Vec3 {
+    fn axis_lengths(&self) -> glam::Vec3 {
         self.length
     }
 
@@ -174,7 +174,7 @@ impl LineSegment {
     }
 }
 impl Line for LineSegment {
-    fn length(&self) -> glam::Vec3 {
+    fn axis_lengths(&self) -> glam::Vec3 {
         self.length()
     }
 
@@ -445,6 +445,44 @@ impl<F: Face> Facen<F> {
     }
 }
 impl<const SIZE: usize, F: Face> ConstFace<SIZE> for Facen<F> where F: ConstFace<SIZE> {}
+
+pub trait Poly {
+    fn iter_vertices(&self) -> impl Iterator<Item = glam::Vec3>;
+
+    fn centroid(&self) -> glam::Vec3 {
+        let (accum, count) = self
+            .iter_vertices()
+            .fold((glam::Vec3::ZERO, 0u32), |(acc, count), vertex| {
+                (acc + vertex, count + 1)
+            });
+        accum / count as f32
+    }
+
+    fn aabb_bounds(&self) -> (glam::Vec3, glam::Vec3) {
+        self.iter_vertices()
+            .fold((glam::Vec3::MAX, glam::Vec3::MIN), |(min, max), vertex| {
+                (min.min(vertex), max.max(vertex))
+            })
+    }
+
+    fn sphere_bounds(&self) -> (glam::Vec3, f32) {
+        let centroid = self.centroid();
+        let max_dist = self.iter_vertices().fold(0f32, |dist, vertex| {
+            dist.max(vertex.distance_squared(centroid))
+        });
+        (centroid, max_dist.sqrt())
+    }
+}
+impl Poly for PolyDyn {
+    fn iter_vertices(&self) -> impl Iterator<Item = glam::Vec3> {
+        self.0.iter().copied()
+    }
+}
+impl<const SIZE: usize> Poly for Polyn<SIZE> {
+    fn iter_vertices(&self) -> impl Iterator<Item = glam::Vec3> {
+        self.0.iter().copied()
+    }
+}
 
 #[derive(Clone, Debug, Default)]
 pub struct PolyDyn(Vec<glam::Vec3>);

@@ -2,6 +2,8 @@ use std::fmt::Debug;
 
 use ethel::{Cell, FxSpatialHash, SpatialHash, SpatialResolution};
 
+use crate::Line;
+
 pub const fn grid(
     width: f32,
     height: f32,
@@ -13,7 +15,7 @@ pub const fn grid(
 }
 
 pub fn voxels<T: Clone + Copy + Debug>(grid_size: glam::Vec3, detail: f32) -> Voxels<T> {
-    Voxels::with_size(grid_size, detail)
+    Voxels::<T>::with_size(grid_size, detail)
 }
 
 pub fn voxels_at_anchor<T: Clone + Copy + Debug>(
@@ -21,7 +23,7 @@ pub fn voxels_at_anchor<T: Clone + Copy + Debug>(
     detail: f32,
     anchor: impl Into<GridAnchor>,
 ) -> Voxels<T> {
-    Voxels::with_size_and_anchor(grid_size, detail, anchor.into())
+    Voxels::<T>::with_size_and_anchor(grid_size, detail, anchor.into())
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, PartialOrd)]
@@ -223,8 +225,7 @@ pub trait ToCell {
     where
         Self: Sized,
     {
-        self.try_to_cell(space)
-            .expect(concat!("failed grid conversion from ", stringify!(Self)))
+        self.try_to_cell(space).expect("failed grid conversion")
     }
 
     fn try_to_cell(self, space: GridSpace) -> Option<Cell>;
@@ -515,15 +516,23 @@ struct VoxelCoordinate {
 }
 
 #[derive(Clone, Debug)]
-pub struct VoxelBuffer(Box<[VoxelOctCluster]>);
+pub struct VoxelBuffer {
+    inner: Box<[VoxelOctCluster]>,
+    grid: GridSpace,
+}
 impl VoxelBuffer {
     pub const CLUSTERS_PER_AXIS: u32 = 32;
     pub const CLUSTERS_TOTAL: u32 = Self::CLUSTERS_PER_AXIS.pow(3);
 
-    pub const GRID: GridSpace = grid(32.0, 32.0, 32.0, 1.0, GridAnchor::Center);
+    pub fn new(resolution: SpatialResolution, anchor: GridAnchor) -> Self {
+        Self {
+            inner: unsafe { Box::new_zeroed_slice(Self::CLUSTERS_TOTAL as usize).assume_init() },
+            grid: grid(32.0, 32.0, 32.0, resolution.get(), anchor),
+        }
+    }
 
-    pub fn new() -> Self {
-        Self(unsafe { Box::new_zeroed_slice(Self::CLUSTERS_TOTAL as usize).assume_init() })
+    pub const fn grid(&self) -> GridSpace {
+        self.grid
     }
 
     const fn cluster_at(cell: Cell) -> u32 {
@@ -545,7 +554,7 @@ impl VoxelBuffer {
     }
 
     pub fn try_set(&mut self, cell: impl ToCell + Copy, present: bool) -> Result<(), ()> {
-        let coord = Self::coordinate(cell.to_cell(Self::GRID));
+        let coord = Self::coordinate(cell.to_cell(self.grid));
         if let Some(cluster) = self.get_cluster_mut(cell) {
             cluster.set(coord.quadrant, present);
             Ok(())
@@ -560,7 +569,7 @@ impl VoxelBuffer {
     }
 
     pub fn try_get(&self, cell: impl ToCell + Copy) -> Option<bool> {
-        let coord = Self::coordinate(cell.to_cell(Self::GRID));
+        let coord = Self::coordinate(cell.to_cell(self.grid));
         self.get_cluster(cell)
             .map(|cluster| cluster.get(coord.quadrant))
     }
@@ -571,13 +580,13 @@ impl VoxelBuffer {
     }
 
     pub fn get_cluster(&self, cell: impl ToCell) -> Option<&VoxelOctCluster> {
-        let coord = Self::coordinate(cell.to_cell(Self::GRID));
-        self.0.get(coord.cluster as usize)
+        let coord = Self::coordinate(cell.to_cell(self.grid));
+        self.inner.get(coord.cluster as usize)
     }
 
     pub fn get_cluster_mut(&mut self, cell: impl ToCell) -> Option<&mut VoxelOctCluster> {
-        let coord = Self::coordinate(cell.to_cell(Self::GRID));
-        self.0.get_mut(coord.cluster as usize)
+        let coord = Self::coordinate(cell.to_cell(self.grid));
+        self.inner.get_mut(coord.cluster as usize)
     }
 
     pub fn cluster(&self, cell: impl ToCell) -> &VoxelOctCluster {
@@ -591,13 +600,17 @@ impl VoxelBuffer {
     }
 
     pub const fn voxeliser(&'_ mut self) -> Voxeliser<'_> {
-        Voxeliser { buffer: self }
+        Voxeliser {
+            restore_grid: self.grid,
+            buffer: self,
+        }
     }
 }
 
 #[derive(Debug)]
 pub struct Voxeliser<'buffer> {
     buffer: &'buffer mut VoxelBuffer,
+    restore_grid: GridSpace,
 }
 impl<'buffer> std::ops::DerefMut for Voxeliser<'buffer> {
     fn deref_mut(&mut self) -> &mut Self::Target {
@@ -611,9 +624,50 @@ impl<'buffer> std::ops::Deref for Voxeliser<'buffer> {
         self.buffer
     }
 }
+impl<'buffer> Voxeliser<'buffer> {
+    pub const fn resolution(&self) -> SpatialResolution {
+        self.restore_grid.resolution()
+    }
 
-pub trait Voxelise {
-    fn origin_cell(&self, resolution: SpatialResolution) -> Cell;
-    fn axis_lengths(&self, resolution: SpatialResolution) -> Cell;
-    fn voxelise(&self, resolution: SpatialResolution, out: &mut Voxeliser);
+    pub fn line(&mut self, line: &impl Line) {
+        let origin = line.origin();
+        {
+            let mut grid = self.restore_grid;
+            grid.translate_anchor(origin);
+            self.buffer.grid = grid;
+        }
+        let length = line.axis_lengths().length();
+        let step = self.resolution().get() / length;
+        let mut t = 0.0;
+        while t <= 1.0 {
+            self.buffer.set(line.at(t), true);
+            t += step;
+        }
+    }
+}
+impl<'buffer> Drop for Voxeliser<'buffer> {
+    fn drop(&mut self) {
+        self.buffer.grid = self.restore_grid;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::LineRay;
+
+    use super::*;
+
+    #[test]
+    fn voxelise_line() {
+        let mut buf = VoxelBuffer::new(SpatialResolution::new(1.0), GridAnchor::Center);
+
+        const LINE_A_LEN: u32 = 12;
+        // ((0,0,0), (12,0,0)) -> ((0,0,0), ···, (12,0,0))
+        let line = LineRay::new(glam::Vec3::ZERO, glam::Vec3::X * LINE_A_LEN as f32);
+        buf.voxeliser().line(&line);
+
+        for i in 0..LINE_A_LEN {
+            assert!(buf.get(Cell::new(i as i32, 0, 0)));
+        }
+    }
 }
