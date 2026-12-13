@@ -180,10 +180,11 @@ impl GridSpace {
 
     const fn cell_at_impl(&self, point: glam::Vec3) -> Cell {
         let h = self.cell_size * 0.5;
+        let center = self.world_grid_center();
         Cell {
-            x: ((point.x + h * point.x.signum()) / self.cell_size) as i32,
-            y: ((point.y + h * point.y.signum()) / self.cell_size) as i32,
-            z: ((point.z + h * point.z.signum()) / self.cell_size) as i32,
+            x: ((point.x + h * point.x.signum() - center.x) / self.cell_size) as i32,
+            y: ((point.y + h * point.y.signum() - center.y) / self.cell_size) as i32,
+            z: ((point.z + h * point.z.signum() - center.z) / self.cell_size) as i32,
         }
     }
 
@@ -640,7 +641,8 @@ impl<'buffer> Voxeliser<'buffer> {
         let step = self.resolution().get() / length;
         let mut t = 0.0;
         while t <= 1.0 {
-            self.buffer.set(line.at(t), true);
+            let sample = line.at(t) - origin;
+            self.buffer.set(sample, true);
             t += step;
         }
     }
@@ -661,12 +663,22 @@ mod tests {
     fn voxelise_line() {
         let mut buf = VoxelBuffer::new(SpatialResolution::new(1.0), GridAnchor::Center);
 
-        const LINE_A_LEN: u32 = 12;
-        // ((0,0,0), (12,0,0)) -> ((0,0,0), ···, (12,0,0))
-        let line = LineRay::new(glam::Vec3::ZERO, glam::Vec3::X * LINE_A_LEN as f32);
+        const LINE_LEN: u32 = 12;
+        // ((0,0,0), (12,0,0))
+        let line = LineRay::new(glam::Vec3::ZERO, glam::Vec3::X * LINE_LEN as f32);
         buf.voxeliser().line(&line);
+        for i in 0..LINE_LEN {
+            assert!(buf.get(Cell::new(i as i32, 0, 0)));
+        }
 
-        for i in 0..LINE_A_LEN {
+        const LINE_ORIGIN: u32 = 8;
+        // ((8,0,0), (20,0,0))
+        let line = LineRay::new(
+            glam::Vec3::X * LINE_ORIGIN as f32,
+            glam::Vec3::X * (LINE_LEN + LINE_ORIGIN) as f32,
+        );
+        buf.voxeliser().line(&line);
+        for i in LINE_ORIGIN..(LINE_ORIGIN + LINE_LEN) {
             assert!(buf.get(Cell::new(i as i32, 0, 0)));
         }
     }
