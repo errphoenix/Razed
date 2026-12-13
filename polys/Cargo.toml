@@ -8,5 +8,5 @@ glam = "=0.31.0"
 ethel = { path = "../../ethel", optional = true }
 
 [features]
-default = []
+default = ["ethel"]
 ethel = ["dep:ethel"]

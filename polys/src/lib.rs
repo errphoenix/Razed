@@ -2,6 +2,8 @@ pub mod clip;
 pub mod convex;
 pub mod mapped;
 pub mod post_process;
+
+#[cfg(feature = "ethel")]
 pub mod voxel;
 
 use std::num::NonZeroU32;
