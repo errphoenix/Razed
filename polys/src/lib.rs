@@ -11,7 +11,7 @@ use std::num::NonZeroU32;
 pub use mapped::*;
 pub use post_process::{compute_normals, compute_uv_cubic, compute_vertex_normals};
 
-use crate::convex::Convex;
+use crate::{convex::Convex, voxel::Aabb};
 
 pub trait Line {
     fn axis_lengths(&self) -> glam::Vec3;
@@ -171,6 +171,17 @@ impl LineSegment {
         let line_a = self.sub_start(0.5 - scale * 0.5);
         let line_b = self.sub_end(0.5 - scale * 0.5);
         Self::new(line_a.b, line_b.a)
+    }
+
+    pub const fn into_ray(self) -> LineRay {
+        LineRay::new(
+            self.a,
+            glam::vec3(
+                self.b.x - self.a.x,
+                self.b.y - self.a.y,
+                self.b.z - self.a.z,
+            ),
+        )
     }
 }
 impl Line for LineSegment {
@@ -458,11 +469,11 @@ pub trait Poly {
         accum / count as f32
     }
 
-    fn aabb_bounds(&self) -> (glam::Vec3, glam::Vec3) {
-        self.iter_vertices()
-            .fold((glam::Vec3::MAX, glam::Vec3::MIN), |(min, max), vertex| {
-                (min.min(vertex), max.max(vertex))
-            })
+    fn aabb(&self) -> Aabb {
+        self.iter_vertices().fold(
+            Aabb(glam::Vec3::MAX, glam::Vec3::MIN),
+            |Aabb(min, max), vertex| Aabb(min.min(vertex), max.max(vertex)),
+        )
     }
 
     fn sphere_bounds(&self) -> (glam::Vec3, f32) {
@@ -557,6 +568,180 @@ pub type Edge = Polyn<2>;
 pub type Triangle = Polyn<3>;
 pub type Quad = Polyn<4>;
 pub type Ngon<const SIZE: usize> = Polyn<SIZE>;
+
+impl Edge {
+    pub const fn as_segment(&self) -> LineSegment {
+        LineSegment::new(self.0[0], self.0[1])
+    }
+
+    pub const fn as_ray(&self) -> LineRay {
+        self.as_segment().into_ray()
+    }
+
+    pub const fn a(&self) -> glam::Vec3 {
+        self.0[0]
+    }
+
+    pub const fn b(&self) -> glam::Vec3 {
+        self.0[1]
+    }
+
+    pub const fn permute(&self) -> Self {
+        let [a, b] = self.0;
+        Self::new([b, a])
+    }
+
+    pub const fn into_segment(&self) -> LineSegment {
+        LineSegment::new(self.a(), self.b())
+    }
+
+    pub const fn into_ray(&self) -> LineRay {
+        self.into_segment().into_ray()
+    }
+}
+impl Line for Edge {
+    fn axis_lengths(&self) -> glam::Vec3 {
+        self.b() - self.a()
+    }
+
+    fn end_point(&self) -> glam::Vec3 {
+        self.b()
+    }
+
+    fn origin(&self) -> glam::Vec3 {
+        self.a()
+    }
+
+    fn middle(&self) -> glam::Vec3 {
+        self.a().midpoint(self.b())
+    }
+}
+
+impl Triangle {
+    pub const fn edge_ab(&self) -> Edge {
+        let [a, b, _c] = self.0;
+        Edge::new([a, b])
+    }
+
+    pub const fn edge_bc(&self) -> Edge {
+        let [_a, b, c] = self.0;
+        Edge::new([b, c])
+    }
+
+    pub const fn edge_ca(&self) -> Edge {
+        let [a, _b, c] = self.0;
+        Edge::new([c, a])
+    }
+
+    pub const fn a_to_b(&self) -> glam::Vec3 {
+        let [a, b, _c] = self.0;
+        glam::vec3(b.x - a.x, b.y - a.y, b.z - a.z)
+    }
+
+    pub const fn b_to_c(&self) -> glam::Vec3 {
+        let [_a, b, c] = self.0;
+        glam::vec3(c.x - b.x, c.y - b.y, c.z - b.z)
+    }
+
+    pub const fn c_to_a(&self) -> glam::Vec3 {
+        let [a, _b, c] = self.0;
+        glam::vec3(a.x - c.x, a.y - c.y, a.z - c.z)
+    }
+
+    pub const fn a(&self) -> glam::Vec3 {
+        self.0[0]
+    }
+
+    pub const fn b(&self) -> glam::Vec3 {
+        self.0[1]
+    }
+
+    pub const fn c(&self) -> glam::Vec3 {
+        self.0[2]
+    }
+
+    pub const fn reverse(&self) -> Self {
+        let [a, b, c] = self.0;
+        Self::new([c, b, a])
+    }
+
+    pub fn normal(&self) -> glam::Vec3 {
+        let ab = self.b() - self.a();
+        let ac = self.c() - self.a();
+        ab.cross(ac).normalize()
+    }
+}
+
+impl Quad {
+    pub const fn a(&self) -> glam::Vec3 {
+        self.0[0]
+    }
+
+    pub const fn b(&self) -> glam::Vec3 {
+        self.0[1]
+    }
+
+    pub const fn c(&self) -> glam::Vec3 {
+        self.0[2]
+    }
+
+    pub const fn d(&self) -> glam::Vec3 {
+        self.0[3]
+    }
+
+    pub const fn edge_ab(&self) -> Edge {
+        let [a, b, _c, _d] = self.0;
+        Edge::new([a, b])
+    }
+
+    pub const fn edge_bc(&self) -> Edge {
+        let [_a, b, c, _d] = self.0;
+        Edge::new([b, c])
+    }
+
+    pub const fn edge_ac(&self) -> Edge {
+        let [a, _b, c, _d] = self.0;
+        Edge::new([a, c])
+    }
+
+    pub const fn edge_cd(&self) -> Edge {
+        let [_a, _b, c, d] = self.0;
+        Edge::new([c, d])
+    }
+
+    pub const fn edge_da(&self) -> Edge {
+        let [a, _b, _c, d] = self.0;
+        Edge::new([d, a])
+    }
+
+    pub const fn edge_db(&self) -> Edge {
+        let [_a, b, _c, d] = self.0;
+        Edge::new([d, b])
+    }
+
+    pub const fn reverse(&self) -> Self {
+        let [a, b, c, d] = self.0;
+        Self::new([d, c, b, a])
+    }
+
+    // assumes ordered points
+    pub const fn tri_a(&self) -> Triangle {
+        let [a, b, c, _d] = self.0;
+        Triangle::new([a, b, c])
+    }
+
+    // assumes the points are ordered
+    pub const fn tri_b(&self) -> Triangle {
+        let [_a, b, c, d] = self.0;
+        Triangle::new([b, c, d])
+    }
+
+    pub fn normal(&self) -> glam::Vec3 {
+        let ab = self.b() - self.a();
+        let ac = self.c() - self.a();
+        ab.cross(ac).normalize()
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub struct Plane {

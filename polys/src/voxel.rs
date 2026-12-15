@@ -2,7 +2,7 @@ use std::fmt::Debug;
 
 use ethel::{Cell, FxSpatialHash, SpatialHash, SpatialResolution};
 
-use crate::Line;
+use crate::{Line, Plane, Poly, Quad, Triangle};
 
 pub const fn grid(
     width: f32,
@@ -602,9 +602,359 @@ impl VoxelBuffer {
 
     pub const fn voxeliser(&'_ mut self) -> Voxeliser<'_> {
         Voxeliser {
+            oct_tree: OctTreeBounds::new(self.grid.world_grid_center()),
             restore_grid: self.grid,
             buffer: self,
         }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Aabb(pub glam::Vec3, pub glam::Vec3);
+impl Aabb {
+    pub const fn new() -> Self {
+        Self(glam::Vec3::ZERO, glam::Vec3::ZERO)
+    }
+
+    pub const fn translate(self, translation: glam::Vec3) -> Self {
+        Self(
+            glam::vec3(
+                self.0.x + translation.x,
+                self.0.y + translation.y,
+                self.0.z + translation.z,
+            ),
+            glam::vec3(
+                self.1.x + translation.x,
+                self.1.y + translation.y,
+                self.1.z + translation.z,
+            ),
+        )
+    }
+
+    pub const fn of_quadrant(quadrant: Quadrant, center: glam::Vec3) -> Self {
+        const EDGE: f32 = VoxelBuffer::CLUSTERS_PER_AXIS as f32;
+        const HALF_EDGE: f32 = EDGE * 0.5;
+        match quadrant {
+            Quadrant::LowerLeftFront => Self(
+                glam::vec3(
+                    center.x - HALF_EDGE,
+                    center.y - HALF_EDGE,
+                    center.z - HALF_EDGE,
+                ),
+                center,
+            ),
+            Quadrant::LowerRightFront => Self(
+                glam::vec3(center.x, center.y - HALF_EDGE, center.z - HALF_EDGE),
+                glam::vec3(center.x + HALF_EDGE, center.y, center.z),
+            ),
+            Quadrant::UpperLeftFront => Self(
+                glam::vec3(center.x - HALF_EDGE, center.y, center.z - HALF_EDGE),
+                glam::vec3(center.x, center.y + HALF_EDGE, center.z),
+            ),
+            Quadrant::UpperRightFront => Self(
+                glam::vec3(center.x, center.y, center.z - HALF_EDGE),
+                glam::vec3(center.x + HALF_EDGE, center.y + HALF_EDGE, center.z),
+            ),
+            Quadrant::LowerLeftBack => Self(
+                glam::vec3(center.x - HALF_EDGE, center.y - HALF_EDGE, center.z),
+                glam::vec3(center.x, center.y, center.z + HALF_EDGE),
+            ),
+            Quadrant::LowerRightBack => Self(
+                glam::vec3(center.x, center.y - HALF_EDGE, center.z),
+                glam::vec3(center.x + HALF_EDGE, center.y, center.z + HALF_EDGE),
+            ),
+            Quadrant::UpperLeftBack => Self(
+                glam::vec3(center.x - HALF_EDGE, center.y, center.z),
+                glam::vec3(center.x, center.y + HALF_EDGE, center.z + HALF_EDGE),
+            ),
+            Quadrant::UpperRightBack => Self(
+                center,
+                glam::vec3(
+                    center.x + HALF_EDGE,
+                    center.y + HALF_EDGE,
+                    center.z + HALF_EDGE,
+                ),
+            ),
+        }
+    }
+
+    /// Returns the 8 quadrants of the AABB.
+    ///
+    /// In the specified order:
+    /// 1. [`Quadrant::LowerLeftFront`]
+    /// 2. [`Quadrant::LowerRightFront`]
+    /// 3. [`Quadrant::UpperLeftFront`]
+    /// 4. [`Quadrant::UpperRightFront`]
+    /// 5. [`Quadrant::LowerLeftBack`]
+    /// 6. [`Quadrant::LowerRightBack`]
+    /// 7. [`Quadrant::UpperLeftBack`]
+    /// 8. [`Quadrant::UpperRightBack`]
+    pub const fn children(&self) -> [Self; 8] {
+        let glam::Vec3 {
+            x: x0,
+            y: y0,
+            z: z0,
+        } = self.0;
+        let glam::Vec3 {
+            x: x2,
+            y: y2,
+            z: z2,
+        } = self.1;
+        let (x1, y1, z1) = (
+            (x2 - x0) * 0.5 + x0,
+            (y2 - y0) * 0.5 + y0,
+            (z2 - z0) * 0.5 + z0,
+        );
+
+        let p000 = self.0;
+        let p222 = self.1;
+        let p100 = glam::vec3(x1, y0, z0);
+        let p110 = glam::vec3(x1, y1, z0);
+        let p101 = glam::vec3(x1, y0, z1);
+        let p010 = glam::vec3(x0, y1, z0);
+        let p011 = glam::vec3(x0, y1, z1);
+        let p001 = glam::vec3(x0, y0, z1);
+        let p111 = glam::vec3(x1, y1, z1);
+        let p211 = glam::vec3(x2, y1, z1);
+        let p221 = glam::vec3(x2, y2, z1);
+        let p212 = glam::vec3(x2, y1, z2);
+        let p121 = glam::vec3(x1, y2, z1);
+        let p122 = glam::vec3(x1, y2, z2);
+        let p112 = glam::vec3(x1, y1, z2);
+
+        [
+            Self(p000, p111), // lower left front
+            Self(p100, p211), // lower right front
+            Self(p010, p121), // upper left front
+            Self(p110, p221), // upper right front
+            Self(p001, p112), // lower left back
+            Self(p101, p212), // lower right back
+            Self(p011, p122), // upper left back
+            Self(p111, p222), // upper right back
+        ]
+    }
+
+    pub const fn center(&self) -> glam::Vec3 {
+        glam::vec3(
+            (self.1.x - self.0.x) * 0.5 + self.0.x,
+            (self.1.y - self.0.y) * 0.5 + self.0.y,
+            (self.1.z - self.0.z) * 0.5 + self.0.z,
+        )
+    }
+
+    pub const fn intersect_aabb(&self, other: Self) -> bool {
+        self.intersects(other.0) || self.intersects(other.1)
+    }
+
+    pub const fn intersects(&self, point: glam::Vec3) -> bool {
+        self.1.x >= point.x
+            && self.1.y >= point.y
+            && self.1.z >= point.z
+            && self.0.x <= point.x
+            && self.0.y <= point.y
+            && self.0.z <= point.z
+    }
+
+    pub fn intersects_plane(&self, plane: Plane) -> bool {
+        let c = (self.1 + self.0) * 0.5;
+        let h = (self.1 - self.0) * 0.5;
+
+        let glam::Vec3 {
+            x: nx,
+            y: ny,
+            z: nz,
+        } = plane.normal;
+
+        let e = h.x * nx.abs() + h.y * ny.abs() + h.z * nz.abs();
+        let s = c.dot(plane.normal) + plane.d;
+
+        if s - e > 0.0 {
+            false
+        } else {
+            // either intersecting or fully inside (s + e < 0)
+            true
+        }
+    }
+
+    /// Returns `true` only if all triangle points intersect the AABB.
+    ///
+    /// Significantly cheaper than [`Self::intersects_tri`].
+    pub const fn intersects_tri_whole(&self, tri: &Triangle) -> bool {
+        self.intersects(tri.a()) && self.intersects(tri.b()) && self.intersects(tri.c())
+    }
+
+    pub fn intersects_tri(&self, tri: &Triangle) -> bool {
+        // test 1-3 (aabb)
+        if !self.intersect_aabb(tri.aabb()) {
+            return false;
+        }
+        // test 4 (plane)
+        {
+            let plane = Plane::new(tri.normal(), tri.centroid().length());
+            if !self.intersects_plane(plane) {
+                return false;
+            }
+        }
+        // test 5-13 (edges)
+        {
+            let c = self.center();
+            let v0 = tri.a() - c;
+            let v2 = tri.c() - c;
+            for i in 0..3 {
+                let e = {
+                    let mut axis = glam::Vec3::ZERO;
+                    axis[i] = 1.0;
+                    axis
+                };
+                for j in 0..3 {
+                    let f = match j {
+                        0 => tri.a_to_b(),
+                        1 => tri.b_to_c(),
+                        _ => tri.c_to_a(),
+                    };
+                    let a = e.cross(f);
+                    let p0 = a.dot(v0); // a · v₀ = a · v₁ ⇒ p₀ = p₁
+                    let p2 = a.dot(v2);
+                    let h = (self.1 - self.0) * 0.5;
+                    let r = h.y * a.y.abs() + h.z * a.z.abs();
+                    if p0.min(p2) > r {
+                        return false;
+                    }
+                }
+            }
+        }
+        true
+    }
+}
+
+#[repr(u8)]
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Clone, Copy)]
+pub enum Quadrant {
+    /// -X. -Y, -Z,
+    LowerLeftFront = 0b00000001,
+    /// +X. -Y, -Z,
+    LowerRightFront = 0b00000010,
+    /// -X. +Y, -Z,
+    UpperLeftFront = 0b00000100,
+    /// +X. +Y, -Z,
+    UpperRightFront = 0b00001000,
+    /// -X. -Y, +Z,
+    LowerLeftBack = 0b00010000,
+    /// +X. -Y, +Z,
+    LowerRightBack = 0b00100000,
+    /// -X. +Y, +Z,
+    UpperLeftBack = 0b01000000,
+    /// +X. +Y, +Z,
+    UpperRightBack = 0b10000000,
+}
+impl Quadrant {
+    pub const fn index(&self) -> usize {
+        match self {
+            Quadrant::LowerLeftFront => 0,
+            Quadrant::LowerRightFront => 1,
+            Quadrant::UpperLeftFront => 2,
+            Quadrant::UpperRightFront => 3,
+            Quadrant::LowerLeftBack => 4,
+            Quadrant::LowerRightBack => 5,
+            Quadrant::UpperLeftBack => 6,
+            Quadrant::UpperRightBack => 7,
+        }
+    }
+
+    pub const fn from_index(index: usize) -> Self {
+        match index {
+            0 => Self::LowerLeftFront,
+            1 => Self::LowerRightFront,
+            2 => Self::UpperLeftFront,
+            3 => Self::UpperRightFront,
+            4 => Self::LowerLeftBack,
+            5 => Self::LowerRightBack,
+            6 => Self::UpperLeftBack,
+            7 => Self::UpperRightBack,
+            _ => panic!("no quadrant matching given index"),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Quadrants(u8);
+impl Quadrants {
+    pub const fn new() -> Self {
+        Self(0u8)
+    }
+
+    pub const fn add(&mut self, quadrant: Quadrant) {
+        self.0 |= quadrant as u8
+    }
+    pub const fn remove(&mut self, quadrant: Quadrant) {
+        self.0 &= !(quadrant as u8)
+    }
+
+    pub const fn is_filled(self) -> bool {
+        self.0 == 0xff
+    }
+    pub const fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+    pub const fn is_any(self) -> bool {
+        self.0 > 0
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct OctTreeBounds(
+    /// whole 32x32x32
+    pub Aabb,
+    /// quarters each 16x16x16, ordered as [`Quadrants`] variants
+    pub [Aabb; 8],
+    /// each 2x2x2, matches clusters
+    ///
+    /// linear array: i.e.: 0..8 is of .1[0]
+    pub [Aabb; 64],
+);
+impl OctTreeBounds {
+    pub const fn new(center: glam::Vec3) -> Self {
+        const HALF_EDGE: f32 = VoxelBuffer::CLUSTERS_PER_AXIS as f32 * 0.5;
+        let level0 = {
+            let min = glam::Vec3::splat(-HALF_EDGE);
+            let max = glam::Vec3::splat(HALF_EDGE);
+            Aabb(min, max).translate(center)
+        };
+        let level1 = level0.children();
+        let level2 = {
+            let mut l2 = [Aabb::new(); 64];
+            let mut i = 0;
+            while i < 8 {
+                let k = i * 8;
+                let l1 = level1[i];
+                let l2s = l1.children();
+                let mut j = 0;
+                while j < 8 {
+                    l2[k + j] = l2s[j];
+                    j += 1;
+                }
+                i += 1;
+            }
+            l2
+        };
+        Self(level0, level1, level2)
+    }
+
+    pub fn coarse(&self, tri: &Triangle) -> Quadrants {
+        let mut quadrants = Quadrants::new();
+        if !self.0.intersects_tri_whole(tri) {
+            // tri is completely out of bounds
+            return quadrants;
+        }
+        let mut i = 0;
+        while i < 8 {
+            let aabb = self.1[i];
+            if aabb.intersects_tri(tri) {
+                quadrants.add(Quadrant::from_index(i));
+            }
+            i += 1;
+        }
+        quadrants
     }
 }
 
@@ -612,6 +962,7 @@ impl VoxelBuffer {
 pub struct Voxeliser<'buffer> {
     buffer: &'buffer mut VoxelBuffer,
     restore_grid: GridSpace,
+    oct_tree: OctTreeBounds,
 }
 impl<'buffer> std::ops::DerefMut for Voxeliser<'buffer> {
     fn deref_mut(&mut self) -> &mut Self::Target {
@@ -645,6 +996,28 @@ impl<'buffer> Voxeliser<'buffer> {
             self.buffer.set(sample, true);
             t += step;
         }
+    }
+
+    pub fn triangle(&mut self, tri: &Triangle) {
+        let origin = tri.centroid();
+        {
+            let mut grid = self.restore_grid;
+            grid.translate_anchor(origin);
+            self.buffer.grid = grid;
+        }
+
+        const THREADS: usize = VoxelBuffer::CLUSTERS_PER_AXIS as usize;
+        todo!()
+    }
+
+    pub fn quad(&mut self, quad: &Quad) {
+        self.triangle(&quad.tri_a());
+        self.triangle(&quad.tri_b());
+    }
+
+    /// todo
+    pub fn face(&mut self, _poly: &impl Poly) {
+        todo!()
     }
 }
 impl<'buffer> Drop for Voxeliser<'buffer> {
