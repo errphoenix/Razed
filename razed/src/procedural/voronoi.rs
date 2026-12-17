@@ -1,5 +1,5 @@
 use ethel::mesh::{MeshStaging, Triangle, Vertex};
-use polys::{Plane, convex::Convex};
+use polys::{Plane, mesh::Mesh};
 use rand::{Rng, RngExt};
 
 #[derive(Debug)]
@@ -15,7 +15,7 @@ pub struct CubeVoronoiGenerator<R: Rng> {
     curr_volume: glam::Vec3,
 
     seeds: Vec<glam::Vec3>,
-    meshes: Vec<Convex<polys::TriFace>>,
+    meshes: Vec<Mesh<polys::TriFace>>,
 }
 
 impl<R: Rng> CubeVoronoiGenerator<R> {
@@ -59,7 +59,7 @@ impl<R: Rng> CubeVoronoiGenerator<R> {
         for i in 0..self.seeds.len() {
             // subject mesh (original seed)
             let seed = offset_seeds[i];
-            let mut mesh = Convex::<Vec<u32>>::parallelepiped(half_volume);
+            let mut mesh = Mesh::<Vec<u32>>::parallelepiped(half_volume);
             mesh.translate(half_volume - half_unit);
             let mut mapped = polys::MappedMesh::new(mesh);
 
@@ -97,12 +97,12 @@ impl<R: Rng> CubeVoronoiGenerator<R> {
     }
 
     #[allow(unused)]
-    pub fn meshes(&self) -> &[Convex<polys::TriFace>] {
+    pub fn meshes(&self) -> &[Mesh<polys::TriFace>] {
         &self.meshes
     }
 
     #[allow(unused)]
-    pub fn meshes_mut(&mut self) -> &mut Vec<Convex<polys::TriFace>> {
+    pub fn meshes_mut(&mut self) -> &mut Vec<Mesh<polys::TriFace>> {
         &mut self.meshes
     }
 

@@ -409,10 +409,10 @@ impl FragmentSystem {
     ///
     /// The `voxels` [`VoxelGrid`] is expected to have been built previously
     /// with [`VoxelGrid::build`].
-    pub fn generate(
+    pub fn generate<'vox, F: VoxelFn>(
         &mut self,
         origin: glam::Vec3,
-        grid: &VoxelGrid,
+        grid: &mut VoxelGridBuf<'vox, F>,
         mesh_mapping: &FxSpatialHash<ethel::mesh::Id>,
     ) {
         let offset = {

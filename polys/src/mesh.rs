@@ -1,11 +1,11 @@
 use crate::{Face, Facen, QuadFace, TriFace};
 
 #[derive(Clone, Debug, Default)]
-pub struct Convex<F: Face> {
+pub struct Mesh<F: Face> {
     vertices: Vec<glam::Vec3>,
     faces: Vec<Facen<F>>,
 }
-impl Convex<QuadFace> {
+impl Mesh<QuadFace> {
     pub fn cube(extents: f32) -> Self {
         Self::parallelepiped(glam::Vec3::splat(extents))
     }
@@ -32,7 +32,7 @@ impl Convex<QuadFace> {
         Self { vertices, faces }
     }
 
-    pub fn triangulate(&self) -> Convex<TriFace> {
+    pub fn triangulate(&self) -> Mesh<TriFace> {
         let mut faces = Vec::with_capacity(self.faces.len() * 2);
         self.faces.iter().for_each(|face| {
             let (a, b) = face.indexed.triangulate();
@@ -40,13 +40,13 @@ impl Convex<QuadFace> {
             faces.push(Facen::new(b, face.normal));
         });
 
-        Convex {
+        Mesh {
             vertices: self.vertices.clone(),
             faces,
         }
     }
 }
-impl Convex<Vec<u32>> {
+impl Mesh<Vec<u32>> {
     pub fn cube(extents: f32) -> Self {
         Self::parallelepiped(glam::Vec3::splat(extents))
     }
@@ -73,7 +73,7 @@ impl Convex<Vec<u32>> {
         Self { vertices, faces }
     }
 
-    pub fn triangulate(&self) -> Convex<TriFace> {
+    pub fn triangulate(&self) -> Mesh<TriFace> {
         let mut vertices = self.vertices.clone();
         let mut faces = Vec::new();
 
@@ -115,16 +115,16 @@ impl Convex<Vec<u32>> {
             }
         }
 
-        Convex { vertices, faces }
+        Mesh { vertices, faces }
     }
 }
-impl<F: Face> Convex<F> {
+impl<F: Face> Mesh<F> {
     pub const fn new(vertices: Vec<glam::Vec3>, faces: Vec<Facen<F>>) -> Self {
         Self { vertices, faces }
     }
 
-    pub fn into_alloc(mut self) -> Convex<Vec<u32>> {
-        Convex {
+    pub fn into_alloc(mut self) -> Mesh<Vec<u32>> {
+        Mesh {
             vertices: self.vertices.clone(),
             faces: self
                 .faces
@@ -188,7 +188,7 @@ impl<F: Face> Convex<F> {
     }
 }
 #[cfg(feature = "ethel")]
-impl Convex<TriFace> {
+impl Mesh<TriFace> {
     pub fn stage(self, out: &mut ethel::MeshStaging) -> ethel::MeshId {
         let mut t_vb = Vec::new();
         let mut t_nb = Vec::new();

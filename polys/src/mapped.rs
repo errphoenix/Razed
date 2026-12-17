@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use crate::{Face, Facen, convex::Convex};
+use crate::{Face, Facen, mesh::Mesh};
 
 #[derive(Clone, Debug, Default)]
 pub struct MappedMesh {
@@ -9,7 +9,7 @@ pub struct MappedMesh {
     pub faces: Vec<MappedFace>,
 }
 impl MappedMesh {
-    pub fn new<F: Face>(convex: Convex<F>) -> Self {
+    pub fn new<F: Face>(convex: Mesh<F>) -> Self {
         let vertices = convex
             .vertices()
             .iter()
@@ -72,10 +72,10 @@ impl MappedMesh {
         }
     }
 
-    pub fn unmap(self) -> Convex<Vec<u32>> {
+    pub fn unmap(self) -> Mesh<Vec<u32>> {
         let mut faces = self.ordered_faces();
         if faces.is_empty() {
-            return Convex::new(Vec::new(), Vec::new());
+            return Mesh::new(Vec::new(), Vec::new());
         }
 
         // prune invisible vertices and remap indices
@@ -102,7 +102,7 @@ impl MappedMesh {
             })
             .collect::<Vec<_>>();
 
-        Convex::new(points, mesh_faces)
+        Mesh::new(points, mesh_faces)
     }
 
     pub fn preserve_hard_edges(&mut self, cosine_threshold: f32) {

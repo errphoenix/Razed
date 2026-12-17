@@ -2,7 +2,7 @@ use std::num::NonZeroU32;
 
 use ethel::{FxSpatialHash, MeshId, MeshStaging, SpatialHash, SpatialResolution, mesh::Vertex};
 use physics::Sphere;
-use polys::{TriFace, convex::Convex};
+use polys::{TriFace, mesh::Mesh};
 
 use crate::{
     procedural::{CubeVoronoi, cubic_voronoi, voxel_grid},
@@ -90,7 +90,7 @@ pub fn setup_mesh_data() -> StartupMeshData {
     };
 
     let common_meta = {
-        let mut stage_and_get = |mesh: Convex<TriFace>| {
+        let mut stage_and_get = |mesh: Mesh<TriFace>| {
             let id = mesh.stage(&mut stager);
             let meta = stager.metadata().last().copied().unwrap();
             (id, meta)

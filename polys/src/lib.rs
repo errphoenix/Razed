@@ -1,6 +1,6 @@
 pub mod clip;
-pub mod convex;
 pub mod mapped;
+pub mod mesh;
 pub mod post_process;
 
 #[cfg(feature = "ethel")]
@@ -11,7 +11,7 @@ use std::num::NonZeroU32;
 pub use mapped::*;
 pub use post_process::{compute_normals, compute_uv_cubic, compute_vertex_normals};
 
-use crate::{convex::Convex, voxel::Aabb};
+use crate::{mesh::Mesh, voxel::Aabb};
 
 pub trait Line {
     fn axis_lengths(&self) -> glam::Vec3;
@@ -754,7 +754,7 @@ impl Plane {
     }
 }
 
-pub fn generate_sphere(radius: f32, subdiv: NonZeroU32) -> Convex<TriFace> {
+pub fn generate_sphere(radius: f32, subdiv: NonZeroU32) -> Mesh<TriFace> {
     let subdiv = subdiv.get();
     let mut vertices = Vec::with_capacity((subdiv * subdiv) as usize);
     let mut faces = Vec::new();
@@ -788,5 +788,5 @@ pub fn generate_sphere(radius: f32, subdiv: NonZeroU32) -> Convex<TriFace> {
         }
     }
 
-    Convex::new(vertices, faces)
+    Mesh::new(vertices, faces)
 }
