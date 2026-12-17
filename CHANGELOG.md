@@ -76,5 +76,7 @@
 - Crash during debris physics resolution due to indices becoming invalid over time 
   (fixed by [ethel/43c29ba](https://github.com/errphoenix/ethel/commit/43c29bac8c1240caa0de7a191082561ff497fac3))
 
+- Corrected TPS calculation on high frame times
+
 ## 0.1.0 - 2026/10/29
 Base pre-changelog state

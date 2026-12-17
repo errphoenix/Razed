@@ -188,17 +188,13 @@ impl ethel::StateHandler<FrameDataBuffers, RenderGroup> for State {
         frame_boundary: &Cross<Producer, FrameDataBuffers>,
         _command_queue: &mut GpuCommandQueue<<RenderGroup as DrawGroups>::Command, RenderGroup>,
     ) {
-        self.profiler.push_trace("upload");
+        self.profiler.push_trace("upload_gpu");
         // prepare uploads
         {
             let t0 = Instant::now();
             self.ui_composite_batches();
             let t1 = Instant::now();
-            self.profiler.log_explicit("composite_ui", t0 - t1);
-            let t0 = t1;
-
-            let t1 = Instant::now();
-            self.profiler.log_explicit("prepare_commands", t0 - t1);
+            self.profiler.log_explicit("ui/composite", t0 - t1);
             let t0 = t1;
 
             // send glyph raster copy requests
@@ -212,7 +208,7 @@ impl ethel::StateHandler<FrameDataBuffers, RenderGroup> for State {
             }
 
             let t1 = Instant::now();
-            self.profiler.log_explicit("rasterize_glyphs", t0 - t1);
+            self.profiler.log_explicit("ui/text/rasterize", t0 - t1);
         }
 
         // re-initialize start profiler time inside cross() to avoid including
@@ -428,7 +424,6 @@ impl ethel::StateHandler<FrameDataBuffers, RenderGroup> for State {
             return;
         }
 
-        self.perf_avg.tps_average.register(1, Instant::now());
         let delta = delta * *self.settings.sim.speed.get();
 
         self.profiler.capture_duration("lattice_update", || {
@@ -459,6 +454,8 @@ impl ethel::StateHandler<FrameDataBuffers, RenderGroup> for State {
     ) {
         self.profiler.page();
         let t0 = Instant::now();
+
+        self.perf_avg.tps_average.register(1, Instant::now());
 
         self.textures_metadata_registry.pipe_sync_commands();
 
@@ -536,11 +533,10 @@ impl ethel::StateHandler<FrameDataBuffers, RenderGroup> for State {
         let vp_prev = view_point.get();
         screen.sync().unwrap();
 
-        // sync fragments from last frame + hash
+        // sync fragments from last frame
         self.profiler
-            .capture_duration("structure_sync_and_hash", || {
+            .capture_duration("structure::cage/sync_feedback", || {
                 self.fragments.sync_cage_feedback(&self.cage);
-                self.fragments.hash();
             });
         self.update_mouse_world_position(&view_point, screen, input.cursor());
 
@@ -639,11 +635,19 @@ impl ethel::StateHandler<FrameDataBuffers, RenderGroup> for State {
         self.process_fragment_damage();
         self.release_debris_bodies();
 
-        self.damage_sys.propagate_damage(
-            &mut self.fragments,
-            &mut self.debris,
-            &mut self.phys_forces_reg,
-        );
+        self.profiler
+            .capture_duration("structure::fragments/hash", || {
+                self.fragments.hash();
+            });
+
+        self.profiler
+            .capture_duration("structure::damage/propagate", || {
+                self.damage_sys.propagate_damage(
+                    &mut self.fragments,
+                    &mut self.debris,
+                    &mut self.phys_forces_reg,
+                );
+            });
 
         self.local_keyev_buf.clear();
         self.lattice.clear_damage_buffers();
@@ -651,37 +655,39 @@ impl ethel::StateHandler<FrameDataBuffers, RenderGroup> for State {
         let t1 = Instant::now();
         self.profiler.log_explicit("on_new_frame", t1 - t0);
 
-        self.profiler.capture_duration("lattice_sync_integ", || {
-            self.lattice.pull_integrity_mass(self.fragments.data());
-            self.lattice.sync_constraint_attributes();
-        });
-
-        self.profiler.capture_duration("lattice_trivialities", || {
-            // synchronizes lattice damage from xpbd-lattice solver
-            self.lattice.register_dead_nodes();
-        });
+        self.profiler
+            .capture_duration("structure::lattice/pull-integrity-sync-xpbd", || {
+                self.lattice.pull_integrity_mass(self.fragments.data());
+                self.lattice.sync_constraint_attributes();
+                self.lattice.register_dead_nodes();
+            });
 
         self.phys_forces_reg.clear();
 
         self.cage.poll_deltas();
-        self.profiler.capture_duration("debris_sleep", || {
-            const SIM_SPEED_LOW_THRESHOLD: f32 = 0.75;
-            if *self.settings.sim.running.get()
-                || *self.settings.sim.speed.get() < SIM_SPEED_LOW_THRESHOLD
-            {
-                self.debris.accumulate_motion();
-                self.debris.freeze_old_debris(delta);
-            }
-        });
+        self.profiler
+            .capture_duration("structure::debris/sleep", || {
+                const SIM_SPEED_LOW_THRESHOLD: f32 = 0.75;
+                if *self.settings.sim.running.get()
+                    || *self.settings.sim.speed.get() < SIM_SPEED_LOW_THRESHOLD
+                {
+                    self.debris.accumulate_motion();
+                    self.debris.freeze_old_debris(delta);
+                }
+            });
 
-        self.profiler.capture_duration("debris_hash", || {
-            self.debris.hash_debris();
-        });
+        self.profiler
+            .capture_duration("structure::/debris/hash", || {
+                self.debris.hash_debris();
+            });
 
-        // split fragments between instanced and dynamic for
-        // rendering based on how "deformed" they currently are
-        self.fragment_domains
-            .map_domains(self.fragments.data(), &self.cage);
+        self.profiler
+            .capture_duration("render_preliminary::fragments/map_domains_roles", || {
+                // split fragments between instanced and dynamic for
+                // rendering based on how "deformed" they currently are
+                self.fragment_domains
+                    .map_domains(self.fragments.data(), &self.cage);
+            });
     }
 }
 impl State {
@@ -832,40 +838,6 @@ impl State {
         self.ui_system.composite_layers(texture_metadata);
     }
 
-    // fn upload_gpu_commands(
-    //     &self,
-    //     command_queue: &GpuCommandQueue<ethel::DrawCommand, RenderGroup>,
-    //     group: RenderGroup,
-    //     frame_data: &FrameDataBuffers,
-    //     tri_section: usize,
-    // ) {
-    //     let buffer = match group {
-    //         RenderGroup::Generic => &frame_data.generic_commands,
-    //         RenderGroup::Fragment => &frame_data.fragment_commands,
-    //         RenderGroup::Debris => &frame_data.debris_commands,
-    //         RenderGroup::LatticeDebug => unimplemented!("lattice debug has no command buffer"),
-    //     };
-
-    //     // SAFETY: safe access to the selected commands buffer is guaranteed
-    //     // by correct usage of the triple buffer section index
-    //     let mut data = unsafe { buffer.view_section_mut(tri_section) };
-
-    //     let il0 = command_queue.index() as u32;
-    //     let next = command_queue.upload_next_group(&mut data);
-    //     let length = command_queue.index() as u32 - il0;
-    //     // SAFETY: safe access to the selected commands buffer is guaranteed
-    //     // by correct usage of the triple buffer section index.
-    //     // The set length is correct, as it is the length of the command queue
-    //     // that has just been blitted to the buffer.
-    //     unsafe {
-    //         buffer.set_length(tri_section, length);
-    //     }
-
-    //     if let Some(next) = next {
-    //         self.upload_gpu_commands(command_queue, next, frame_data, tri_section);
-    //     }
-    // }
-
     /// Also frees the fragments before creating new debris.
     fn release_debris_bodies(&mut self) {
         let dead = Vec::from_iter(self.fragments.frame_dead_fragments());
@@ -923,12 +895,12 @@ impl State {
 
     fn process_fragment_damage(&mut self) {
         let damaged_nodes = self.lattice.unique_damaged_nodes_frame();
-        self.profiler.capture_duration("lattice_damage", || {
-            // self.deforms.sync_lattice_damage(damaged_nodes);
-            // self.deforms.delete_dead_points();
-
-            self.fragments.sync_lattice_damage(damaged_nodes);
-        });
+        self.profiler
+            .capture_duration("structure::lattice/sync_damages", || {
+                // self.deforms.sync_lattice_damage(damaged_nodes);
+                // self.deforms.delete_dead_points();
+                self.fragments.sync_lattice_damage(damaged_nodes);
+            });
     }
 
     fn spawn_debug_cuboid(&mut self, view_point: &ViewPoint) {
@@ -954,10 +926,12 @@ impl State {
                 .with_height(TOTAL_HEIGHT)
                 .with_depth(DEPTH),
         );
-        voxel_grid.repopulate_defaults();
+        let mut buf = FxSpatialHash::new(SpatialResolution::new(1.0));
+        let mut grid = grid.buffer(&mut buf);
+        grid.repopulate_defaults();
 
         let center = center + glam::vec3(0.0, TOTAL_HEIGHT * 0.5, 0.0);
-        self.generate_structure(center, &mut voxel_grid, lattice);
+        self.generate_structure(center, &mut grid, lattice);
     }
 
     #[allow(unused)]
@@ -984,10 +958,12 @@ impl State {
                 .with_height(HEIGHT)
                 .with_depth(DEPTH),
         );
-        voxel_grid.repopulate_defaults();
+        let mut buf = FxSpatialHash::new(SpatialResolution::new(1.0));
+        let mut grid = grid.buffer(&mut buf);
+        grid.repopulate_defaults();
 
         let center = base + glam::vec3(0.0, HEIGHT * 0.5, 0.0);
-        self.generate_structure(center, &mut voxel_grid, lattice);
+        self.generate_structure(center, &mut grid, lattice);
     }
 
     fn save_profiler_report(&mut self) {
@@ -1077,7 +1053,7 @@ impl State {
 
         grid.make_abs();
         let frag_meshmap = &self.frag_meshmap;
-        self.fragments.generate(origin, &grid, &frag_meshmap);
+        self.fragments.generate(origin, grid, &frag_meshmap);
 
         self.fragments.bind_lattice(&lattice_hash, &lattice);
         self.fragments.bind_volumes(&self.frag_volumes);
