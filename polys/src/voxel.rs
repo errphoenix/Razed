@@ -1,6 +1,11 @@
 use std::fmt::Debug;
+#[cfg(feature = "rayon")]
+use std::sync::LazyLock;
 
 use ethel::{Cell, FxSpatialHash, SpatialHash, SpatialResolution};
+#[cfg(feature = "rayon")]
+use janus::jobs::buffered::BufferedRoutine;
+use rayon::iter::ParallelIterator;
 
 use crate::{Line, Plane, Poly, Quad, Triangle};
 
@@ -14,16 +19,16 @@ pub const fn grid(
     GridSpace::new(width, height, depth, anchor, cell_size)
 }
 
-pub fn voxels<T: Clone + Copy + Debug>(grid_size: glam::Vec3, detail: f32) -> Voxels<T> {
-    Voxels::<T>::with_size(grid_size, detail)
+pub fn voxels<T: Clone + Copy + Debug>(grid_size: glam::Vec3, detail: f32) -> VoxelMap<T> {
+    VoxelMap::<T>::with_size(grid_size, detail)
 }
 
 pub fn voxels_at_anchor<T: Clone + Copy + Debug>(
     grid_size: glam::Vec3,
     detail: f32,
     anchor: impl Into<GridAnchor>,
-) -> Voxels<T> {
-    Voxels::<T>::with_size_and_anchor(grid_size, detail, anchor.into())
+) -> VoxelMap<T> {
+    VoxelMap::<T>::with_size_and_anchor(grid_size, detail, anchor.into())
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, PartialOrd)]
@@ -243,11 +248,11 @@ impl ToCell for Cell {
 }
 
 #[derive(Clone, Debug, Default)]
-pub struct Voxels<T: Clone + Copy + Debug> {
+pub struct VoxelMap<T: Clone + Copy + Debug> {
     bounds: GridSpace,
     hash: FxSpatialHash<T>,
 }
-impl<T: Clone + Copy + Debug> Voxels<T> {
+impl<T: Clone + Copy + Debug> VoxelMap<T> {
     pub fn new(dims: glam::Vec3) -> Self {
         Self::with_size(dims, 1.0)
     }
@@ -274,8 +279,8 @@ impl<T: Clone + Copy + Debug> Voxels<T> {
     pub fn transform<S: Clone + Copy + Debug, F: FnMut(Cell, T) -> S>(
         mut self,
         mut transform: F,
-    ) -> Voxels<S> {
-        let mut voxels = Voxels {
+    ) -> VoxelMap<S> {
+        let mut voxels = VoxelMap {
             bounds: self.bounds,
             hash: FxSpatialHash::with_capacity(self.resolution, self.len()),
         };
@@ -353,12 +358,12 @@ impl<T: Clone + Copy + Debug> Voxels<T> {
         &mut self.hash
     }
 }
-impl<T: Clone + Copy + Debug> std::ops::DerefMut for Voxels<T> {
+impl<T: Clone + Copy + Debug> std::ops::DerefMut for VoxelMap<T> {
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut self.hash
     }
 }
-impl<T: Clone + Copy + Debug> std::ops::Deref for Voxels<T> {
+impl<T: Clone + Copy + Debug> std::ops::Deref for VoxelMap<T> {
     type Target = FxSpatialHash<T>;
 
     fn deref(&self) -> &Self::Target {
@@ -366,13 +371,13 @@ impl<T: Clone + Copy + Debug> std::ops::Deref for Voxels<T> {
     }
 }
 
-pub const BOUNDED_MAX_PER_AXIS: usize = 2usize.pow(CompactVoxel::BITS_COORD_EACH);
+pub const BOUNDED_MAX_PER_AXIS: usize = 2usize.pow(FVoxel::BITS_COORD_EACH);
 pub const BOUNDED_MAX_TOTAL: usize = BOUNDED_MAX_PER_AXIS.pow(3);
 
 pub const BOUNDED_MAX_PILES_PER_AXIS: usize = BOUNDED_MAX_PER_AXIS / 8;
 pub const BOUNDED_MAX_PILES_TOTAL: usize = BOUNDED_MAX_TOTAL / 8;
 
-/// Compact voxel representation in a 32 bits integer.
+/// Compact voxel representation in a 32 bits integer, for full scale.
 ///
 /// Layout (from LSB to MSB):
 /// - `11 bits` for x coordinate
@@ -382,8 +387,8 @@ pub const BOUNDED_MAX_PILES_TOTAL: usize = BOUNDED_MAX_TOTAL / 8;
 ///
 /// Each coordinate
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct CompactVoxel(u32);
-impl CompactVoxel {
+pub struct FVoxel(u32);
+impl FVoxel {
     pub const BITS_COORD_EACH: u32 = 11;
     pub const SHIFT_COORD_X: u32 = 0;
     pub const SHIFT_COORD_Y: u32 = Self::BITS_COORD_EACH;
@@ -421,191 +426,147 @@ impl CompactVoxel {
         (self.0 >> Self::SHIFT_COORD_Z & Self::MASK_COORD_LS) as u16
     }
 }
-impl From<Cell> for CompactVoxel {
+impl From<Cell> for FVoxel {
     fn from(value: Cell) -> Self {
         Self::new(value.x as u32, value.y as u32, value.z as u32)
     }
 }
 
-pub trait AsClusterQuadrant: Clone + Copy {
-    fn try_as_quadrant(&self) -> Option<usize>;
-    fn as_quadrant(&self) -> usize {
-        self.try_as_quadrant().expect("invalid pile quadrant index")
-    }
-}
-impl AsClusterQuadrant for usize {
-    fn try_as_quadrant(&self) -> Option<usize> {
-        if *self > 7 { None } else { Some(*self) }
-    }
-}
-impl AsClusterQuadrant for (u32, u32, u32) {
-    fn try_as_quadrant(&self) -> Option<usize> {
-        match *self {
-            (0, 0, 0) => Some(0),
-            (1, 0, 0) => Some(1),
-            (1, 0, 1) => Some(2),
-            (0, 0, 1) => Some(3),
-            (0, 1, 0) => Some(4),
-            (1, 1, 0) => Some(5),
-            (1, 1, 1) => Some(6),
-            (0, 1, 1) => Some(7),
-            _ => None,
-        }
-    }
-}
-impl AsClusterQuadrant for (usize, usize, usize) {
-    fn try_as_quadrant(&self) -> Option<usize> {
-        (self.0 as u32, self.1 as u32, self.2 as u32).try_as_quadrant()
-    }
-}
-impl AsClusterQuadrant for (isize, isize, isize) {
-    fn try_as_quadrant(&self) -> Option<usize> {
-        (self.0 as u32, self.1 as u32, self.2 as u32).try_as_quadrant()
-    }
-}
-impl AsClusterQuadrant for (u16, u16, u16) {
-    fn try_as_quadrant(&self) -> Option<usize> {
-        (self.0 as u32, self.1 as u32, self.2 as u32).try_as_quadrant()
-    }
-}
-impl AsClusterQuadrant for (i16, i16, i16) {
-    fn try_as_quadrant(&self) -> Option<usize> {
-        (self.0 as u32, self.1 as u32, self.2 as u32).try_as_quadrant()
-    }
-}
-impl AsClusterQuadrant for (u8, u8, u8) {
-    fn try_as_quadrant(&self) -> Option<usize> {
-        (self.0 as u32, self.1 as u32, self.2 as u32).try_as_quadrant()
-    }
-}
-impl AsClusterQuadrant for (i8, i8, i8) {
-    fn try_as_quadrant(&self) -> Option<usize> {
-        (self.0 as u32, self.1 as u32, self.2 as u32).try_as_quadrant()
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct VoxelOctCluster(u8);
-impl VoxelOctCluster {
-    pub const COUNT: u32 = u8::BITS;
-
-    pub fn get(self, quadrant: impl AsClusterQuadrant) -> bool {
-        self.0 >> quadrant.as_quadrant() & 0b1 > 0
-    }
-
-    pub fn set(&mut self, quadrant: impl AsClusterQuadrant, present: bool) {
-        self.0 |= (present as u8) << quadrant.as_quadrant();
-    }
-
-    pub fn toggle(&mut self, quadrant: impl AsClusterQuadrant) {
-        self.set(quadrant, self.get(quadrant));
-    }
-
-    pub const fn clear(&mut self) {
-        self.0 = 0;
-    }
-
-    pub const fn exhausted(self) -> bool {
-        self.0 == 0b11111111
-    }
+pub struct IndexedVoxelCluster {
+    index: u16,
+    cluster: VoxelCluster,
 }
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
-struct VoxelCoordinate {
-    cluster: u32,
-    quadrant: (u8, u8, u8),
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct VoxelIndex {
+    cluster_index: u16,
+    quadrant: VoxelClusterQuadrant,
 }
-
-#[derive(Clone, Debug)]
-pub struct VoxelBuffer {
-    inner: Box<[VoxelOctCluster]>,
-    grid: GridSpace,
-}
-impl VoxelBuffer {
-    pub const CLUSTERS_PER_AXIS: u32 = 32;
-    pub const CLUSTERS_TOTAL: u32 = Self::CLUSTERS_PER_AXIS.pow(3);
-
-    pub fn new(resolution: SpatialResolution, anchor: GridAnchor) -> Self {
+impl Default for VoxelIndex {
+    fn default() -> Self {
         Self {
-            inner: unsafe { Box::new_zeroed_slice(Self::CLUSTERS_TOTAL as usize).assume_init() },
-            grid: grid(32.0, 32.0, 32.0, resolution.get(), anchor),
+            cluster_index: 0,
+            quadrant: VoxelClusterQuadrant::LowerLeftFront,
+        }
+    }
+}
+impl VoxelIndex {
+    pub fn try_from_point(point: glam::Vec3, grid: GridSpace) -> Option<Self> {
+        grid.cell_at_checked(point).map(Self::from_cell)
+    }
+
+    /// Will panic if `point` is not within `grid`
+    pub const fn from_point(point: glam::Vec3, grid: GridSpace) -> Self {
+        Self::from_cell(grid.cell_at(point))
+    }
+
+    pub const fn from_cell(cell: Cell) -> Self {
+        let coords = [
+            (cell.x % 2) as u32,
+            (cell.y % 2) as u32,
+            (cell.z % 2) as u32,
+        ];
+        VoxelIndex {
+            cluster_index: VoxelBuffer::cluster_index_at(cell),
+            quadrant: VoxelClusterQuadrant::from_coords(coords),
         }
     }
 
-    pub const fn grid(&self) -> GridSpace {
-        self.grid
+    pub const fn as_cell(self) -> Cell {
+        let per_axis = VoxelBuffer::CLUSTERS_PER_AXIS;
+        let cx = self.cluster_index % per_axis;
+        let cy = (self.cluster_index / per_axis) % per_axis;
+        let cz = self.cluster_index / (per_axis * per_axis);
+        let voxel_offset = self.quadrant.as_cell();
+        Cell::new(
+            cx as i32 * 2 + voxel_offset.x,
+            cy as i32 * 2 + voxel_offset.y,
+            cz as i32 * 2 + voxel_offset.z,
+        )
+    }
+}
+
+pub type OctClusterPath = [VoxelClusterQuadrant; VoxelTree::SUBS];
+pub type OctVoxelPath = [VoxelClusterQuadrant; VoxelTree::levels()];
+
+/// Full scale voxel buffer, at 32x32x32 clusters (64x64x64 voxels).
+#[derive(Clone, Debug)]
+pub struct VoxelBuffer(Box<[VoxelCluster]>);
+impl VoxelBuffer {
+    pub const CLUSTERS_PER_AXIS: u16 = 32;
+    pub const CLUSTERS_TOTAL: u16 = Self::CLUSTERS_PER_AXIS.pow(3);
+
+    pub fn new() -> Self {
+        Self(unsafe { Box::new_zeroed_slice(Self::CLUSTERS_TOTAL as usize).assume_init() })
     }
 
-    const fn cluster_at(cell: Cell) -> u32 {
+    pub const fn grid() -> GridSpace {
+        const AXIS_SIZE: f32 = VoxelBuffer::CLUSTERS_PER_AXIS as f32;
+        GridSpace::new(AXIS_SIZE, AXIS_SIZE, AXIS_SIZE, GridAnchor::Center, 1.0)
+    }
+
+    pub const fn cluster_index_at(cell: Cell) -> u16 {
         let (x, y, z) = (
-            (cell.x / 2) as u32,
-            (cell.y / 2) as u32,
-            (cell.z / 2) as u32,
+            (cell.x / 2) as u16,
+            (cell.y / 2) as u16,
+            (cell.z / 2) as u16,
         );
         let per_axis = Self::CLUSTERS_PER_AXIS;
         x + y * per_axis + z * per_axis * per_axis
     }
 
-    const fn coordinate(cell: Cell) -> VoxelCoordinate {
-        let quadrant = ((cell.x % 2) as u8, (cell.y % 2) as u8, (cell.z % 2) as u8);
-        VoxelCoordinate {
-            cluster: Self::cluster_at(cell),
-            quadrant,
-        }
+    pub const fn cell_at(index: VoxelIndex) -> Cell {
+        VoxelIndex::as_cell(index)
     }
 
-    pub fn try_set(&mut self, cell: impl ToCell + Copy, present: bool) -> Result<(), ()> {
-        let coord = Self::coordinate(cell.to_cell(self.grid));
-        if let Some(cluster) = self.get_cluster_mut(cell) {
-            cluster.set(coord.quadrant, present);
+    pub const fn voxel_index(cell: Cell) -> VoxelIndex {
+        VoxelIndex::from_cell(cell)
+    }
+
+    pub fn try_add(&mut self, voxel: VoxelIndex) -> Result<(), ()> {
+        if let Some(cluster) = self.0.get_mut(voxel.cluster_index as usize) {
+            cluster.add(voxel.quadrant);
             Ok(())
         } else {
             Err(())
         }
     }
 
-    pub fn set(&mut self, cell: impl ToCell + Copy, present: bool) {
-        self.try_set(cell, present)
+    pub fn add(&mut self, voxel: VoxelIndex) {
+        self.try_add(voxel)
             .expect("voxel cell is out of bounds of stage ([0; 31] for each axis)")
     }
 
-    pub fn try_get(&self, cell: impl ToCell + Copy) -> Option<bool> {
-        let coord = Self::coordinate(cell.to_cell(self.grid));
-        self.get_cluster(cell)
-            .map(|cluster| cluster.get(coord.quadrant))
+    pub fn try_get(&self, voxel: VoxelIndex) -> Option<bool> {
+        self.get_cluster(voxel)
+            .map(|cluster| cluster.has(voxel.quadrant))
     }
 
-    pub fn get(&self, cell: impl ToCell + Copy) -> bool {
-        self.try_get(cell)
+    pub fn get(&self, voxel: VoxelIndex) -> bool {
+        self.try_get(voxel)
             .expect("voxel cell is out of bounds of stage ([0; 31] for each axis)")
     }
 
-    pub fn get_cluster(&self, cell: impl ToCell) -> Option<&VoxelOctCluster> {
-        let coord = Self::coordinate(cell.to_cell(self.grid));
-        self.inner.get(coord.cluster as usize)
+    pub fn get_cluster(&self, voxel: VoxelIndex) -> Option<&VoxelCluster> {
+        self.0.get(voxel.cluster_index as usize)
     }
 
-    pub fn get_cluster_mut(&mut self, cell: impl ToCell) -> Option<&mut VoxelOctCluster> {
-        let coord = Self::coordinate(cell.to_cell(self.grid));
-        self.inner.get_mut(coord.cluster as usize)
+    pub fn get_cluster_mut(&mut self, voxel: VoxelIndex) -> Option<&mut VoxelCluster> {
+        self.0.get_mut(voxel.cluster_index as usize)
     }
 
-    pub fn cluster(&self, cell: impl ToCell) -> &VoxelOctCluster {
-        self.get_cluster(cell)
-            .expect("voxel cell is out of bounds of stage ([0; 31] for each axis)")
+    pub fn cluster(&self, voxel: VoxelIndex) -> &VoxelCluster {
+        self.get_cluster(voxel)
+            .expect("voxel cluster index is out of bounds ([0; 31] for each axis)")
     }
 
-    pub fn cluster_mut(&mut self, cell: impl ToCell) -> &mut VoxelOctCluster {
-        self.get_cluster_mut(cell)
-            .expect("voxel cell is out of bounds of stage ([0; 31] for each axis)")
+    pub fn cluster_mut(&mut self, voxel: VoxelIndex) -> &mut VoxelCluster {
+        self.get_cluster_mut(voxel)
+            .expect("voxel cluster index is out of bounds ([0; 31] for each axis)")
     }
 
     pub const fn voxeliser(&'_ mut self) -> Voxeliser<'_> {
-        Voxeliser {
-            oct_tree: OctTreeBounds::new(self.grid.world_grid_center()),
-            restore_grid: self.grid,
-            buffer: self,
-        }
+        Voxeliser::new(self)
     }
 }
 
@@ -631,11 +592,11 @@ impl Aabb {
         )
     }
 
-    pub const fn of_quadrant(quadrant: Quadrant, center: glam::Vec3) -> Self {
+    pub const fn of_quadrant(quadrant: VoxelClusterQuadrant, center: glam::Vec3) -> Self {
         const EDGE: f32 = VoxelBuffer::CLUSTERS_PER_AXIS as f32;
         const HALF_EDGE: f32 = EDGE * 0.5;
         match quadrant {
-            Quadrant::LowerLeftFront => Self(
+            VoxelClusterQuadrant::LowerLeftFront => Self(
                 glam::vec3(
                     center.x - HALF_EDGE,
                     center.y - HALF_EDGE,
@@ -643,31 +604,31 @@ impl Aabb {
                 ),
                 center,
             ),
-            Quadrant::LowerRightFront => Self(
+            VoxelClusterQuadrant::LowerRightFront => Self(
                 glam::vec3(center.x, center.y - HALF_EDGE, center.z - HALF_EDGE),
                 glam::vec3(center.x + HALF_EDGE, center.y, center.z),
             ),
-            Quadrant::UpperLeftFront => Self(
+            VoxelClusterQuadrant::UpperLeftFront => Self(
                 glam::vec3(center.x - HALF_EDGE, center.y, center.z - HALF_EDGE),
                 glam::vec3(center.x, center.y + HALF_EDGE, center.z),
             ),
-            Quadrant::UpperRightFront => Self(
+            VoxelClusterQuadrant::UpperRightFront => Self(
                 glam::vec3(center.x, center.y, center.z - HALF_EDGE),
                 glam::vec3(center.x + HALF_EDGE, center.y + HALF_EDGE, center.z),
             ),
-            Quadrant::LowerLeftBack => Self(
+            VoxelClusterQuadrant::LowerLeftBack => Self(
                 glam::vec3(center.x - HALF_EDGE, center.y - HALF_EDGE, center.z),
                 glam::vec3(center.x, center.y, center.z + HALF_EDGE),
             ),
-            Quadrant::LowerRightBack => Self(
+            VoxelClusterQuadrant::LowerRightBack => Self(
                 glam::vec3(center.x, center.y - HALF_EDGE, center.z),
                 glam::vec3(center.x + HALF_EDGE, center.y, center.z + HALF_EDGE),
             ),
-            Quadrant::UpperLeftBack => Self(
+            VoxelClusterQuadrant::UpperLeftBack => Self(
                 glam::vec3(center.x - HALF_EDGE, center.y, center.z),
                 glam::vec3(center.x, center.y + HALF_EDGE, center.z + HALF_EDGE),
             ),
-            Quadrant::UpperRightBack => Self(
+            VoxelClusterQuadrant::UpperRightBack => Self(
                 center,
                 glam::vec3(
                     center.x + HALF_EDGE,
@@ -829,7 +790,7 @@ impl Aabb {
 
 #[repr(u8)]
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Clone, Copy)]
-pub enum Quadrant {
+pub enum VoxelClusterQuadrant {
     /// -X. -Y, -Z,
     LowerLeftFront = 0b00000001,
     /// +X. -Y, -Z,
@@ -847,17 +808,57 @@ pub enum Quadrant {
     /// +X. +Y, +Z,
     UpperRightBack = 0b10000000,
 }
-impl Quadrant {
+impl VoxelClusterQuadrant {
+    pub const fn try_from_coords(coords: [u32; 3]) -> Option<Self> {
+        if coords[0] > 1 || coords[1] > 1 || coords[2] > 1 {
+            return None;
+        }
+        Some(Self::from_coords(coords))
+    }
+
+    pub const fn from_coords(coords: [u32; 3]) -> Self {
+        let index = coords[0] + (coords[1] << 1) + (coords[2] << 2);
+        Self::from_byte(1u8 << index)
+    }
+
+    pub const fn as_coords(self) -> [u32; 3] {
+        let b = self as u8;
+        [
+            ((b >> 1) & 1) as u32,
+            ((b >> 2) & 1) as u32,
+            ((b >> 4) & 1) as u32,
+        ]
+    }
+
+    pub const fn as_cell(self) -> Cell {
+        let coords = self.as_coords();
+        Cell::new(coords[0] as i32, coords[1] as i32, coords[2] as i32)
+    }
+
+    pub const fn from_byte(byte: u8) -> Self {
+        match byte {
+            0b00000001 => Self::LowerLeftFront,
+            0b00000010 => Self::LowerRightFront,
+            0b00000100 => Self::UpperLeftFront,
+            0b00001000 => Self::UpperRightFront,
+            0b00010000 => Self::LowerLeftBack,
+            0b00100000 => Self::LowerRightBack,
+            0b01000000 => Self::UpperLeftBack,
+            0b10000000 => Self::UpperRightBack,
+            _ => panic!(),
+        }
+    }
+
     pub const fn index(&self) -> usize {
         match self {
-            Quadrant::LowerLeftFront => 0,
-            Quadrant::LowerRightFront => 1,
-            Quadrant::UpperLeftFront => 2,
-            Quadrant::UpperRightFront => 3,
-            Quadrant::LowerLeftBack => 4,
-            Quadrant::LowerRightBack => 5,
-            Quadrant::UpperLeftBack => 6,
-            Quadrant::UpperRightBack => 7,
+            VoxelClusterQuadrant::LowerLeftFront => 0,
+            VoxelClusterQuadrant::LowerRightFront => 1,
+            VoxelClusterQuadrant::UpperLeftFront => 2,
+            VoxelClusterQuadrant::UpperRightFront => 3,
+            VoxelClusterQuadrant::LowerLeftBack => 4,
+            VoxelClusterQuadrant::LowerRightBack => 5,
+            VoxelClusterQuadrant::UpperLeftBack => 6,
+            VoxelClusterQuadrant::UpperRightBack => 7,
         }
     }
 
@@ -877,16 +878,16 @@ impl Quadrant {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct Quadrants(u8);
-impl Quadrants {
+pub struct VoxelCluster(u8);
+impl VoxelCluster {
     pub const fn new() -> Self {
         Self(0u8)
     }
 
-    pub const fn add(&mut self, quadrant: Quadrant) {
+    pub const fn add(&mut self, quadrant: VoxelClusterQuadrant) {
         self.0 |= quadrant as u8
     }
-    pub const fn remove(&mut self, quadrant: Quadrant) {
+    pub const fn remove(&mut self, quadrant: VoxelClusterQuadrant) {
         self.0 &= !(quadrant as u8)
     }
 
@@ -899,58 +900,211 @@ impl Quadrants {
     pub const fn is_any(self) -> bool {
         self.0 > 0
     }
-}
 
-#[derive(Debug, Clone)]
-pub struct OctTreeBounds(
-    /// whole 32x32x32
-    pub Aabb,
-    /// quarters each 16x16x16, ordered as [`Quadrants`] variants
-    pub [Aabb; 8],
-    /// each 2x2x2, matches clusters
-    ///
-    /// linear array: i.e.: 0..8 is of .1[0]
-    pub [Aabb; 64],
-);
-impl OctTreeBounds {
-    pub const fn new(center: glam::Vec3) -> Self {
-        const HALF_EDGE: f32 = VoxelBuffer::CLUSTERS_PER_AXIS as f32 * 0.5;
-        let level0 = {
-            let min = glam::Vec3::splat(-HALF_EDGE);
-            let max = glam::Vec3::splat(HALF_EDGE);
-            Aabb(min, max).translate(center)
-        };
-        let level1 = level0.children();
-        let level2 = {
-            let mut l2 = [Aabb::new(); 64];
-            let mut i = 0;
-            while i < 8 {
-                let k = i * 8;
-                let l1 = level1[i];
-                let l2s = l1.children();
-                let mut j = 0;
-                while j < 8 {
-                    l2[k + j] = l2s[j];
-                    j += 1;
-                }
-                i += 1;
-            }
-            l2
-        };
-        Self(level0, level1, level2)
+    pub const fn any(self) -> Option<Self> {
+        if self.is_any() { Some(self) } else { None }
     }
 
-    pub fn coarse(&self, tri: &Triangle) -> Quadrants {
-        let mut quadrants = Quadrants::new();
-        if !self.0.intersects_tri_whole(tri) {
+    pub const fn has(self, quadrant: VoxelClusterQuadrant) -> bool {
+        (self.0 | quadrant as u8) == self.0
+    }
+
+    /// Array has no gaps, if `N` quadrants are filled then the array is
+    /// populated for `0..N`
+    const fn array(&self) -> [Option<VoxelClusterQuadrant>; 8] {
+        let mut quads = [None; 8];
+        let mut i = 0;
+        let mut j = 0;
+        while i < 8 {
+            let b = self.0 >> i & 1;
+            if b > 0 {
+                quads[j] = Some(VoxelClusterQuadrant::from_byte(b));
+                j += 1;
+            }
+            i += 1;
+        }
+        quads
+    }
+
+    #[cfg(feature = "rayon")]
+    pub fn par_iter(self) -> impl ParallelIterator<Item = VoxelClusterQuadrant> + use<> {
+        use rayon::iter::IntoParallelIterator;
+        self.array().into_par_iter().filter_map(|opt| opt)
+    }
+
+    /// Note: `enumerate()` indices may not be ordered
+    #[cfg(feature = "rayon")]
+    pub fn par_iter_enumerate(
+        self,
+    ) -> impl ParallelIterator<Item = (usize, VoxelClusterQuadrant)> + use<> {
+        use rayon::iter::{IndexedParallelIterator, IntoParallelIterator};
+        self.array()
+            .into_par_iter()
+            .enumerate()
+            .filter_map(|(i, opt)| opt.map(|c| (i, c)))
+    }
+
+    #[cfg(feature = "rayon")]
+    pub fn par_iter_with<T: Clone + Copy + Send + Sync>(
+        self,
+        item: T,
+    ) -> impl ParallelIterator<Item = (T, VoxelClusterQuadrant)> {
+        use rayon::iter::IntoParallelIterator;
+        self.array()
+            .into_par_iter()
+            .filter_map(move |opt| opt.map(|vox| (item, vox)))
+    }
+
+    pub fn iter(self) -> impl Iterator<Item = VoxelClusterQuadrant> {
+        self.array().into_iter().filter_map(|opt| opt)
+    }
+}
+
+#[derive(Debug, Default, Clone, Copy)]
+pub struct VoxelTree {
+    pub l0: Aabb,
+}
+impl VoxelTree {
+    /// Oct tree subdivision levels (clusters)
+    ///
+    /// Each level `Li` is **1** AABB, and had `8` children:
+    ///
+    /// Assuming you were to test **all** AABBs at every level, there would
+    /// be 262,144 tests.
+    ///
+    /// L0 is the base 32x32x32 AABB, the "whole" thing.
+    ///
+    /// - L1: 16x16x16
+    /// - L2: 8x8x8 (512 clusters, 4096 voxels)
+    /// - L3: 4x4x4 (64 clusters, 512 voxels)
+    /// - L4: 2x2x2 (8 clusters, 64 voxels)
+    /// - L5: 1x1x1 (8 voxels)
+    /// - L6: individual voxels (2x2x2)
+    pub const SUBS: usize = 6;
+    // each cluster is 2x2x2, so the number of clusters per axis is the
+    // half edge; unit = 1, so no scaling
+    // scaling would require the GridSpace; we just assume its scale is
+    // always 1, fixme?
+    const HALF_EDGE: f32 = VoxelBuffer::CLUSTERS_PER_AXIS as f32;
+
+    /// Only traverses up to [`VoxelTree::SUBS`], excluding individual voxels.
+    pub const fn traverse_cluster(path: OctClusterPath) -> u16 {
+        const PER_CLUSTER: u16 = 8;
+        let mut cluster = 0u16;
+        let mut i = 0;
+        while i < VoxelTree::SUBS {
+            let j = path.len() - 1 - i;
+            let quadrant = path[j];
+            cluster += quadrant.index() as u16 * PER_CLUSTER * i as u16;
+            i += 1;
+        }
+        cluster
+    }
+
+    /// Traverses an oct-tree path to retrieve a voxel index.
+    pub const fn traverse_voxel(path: OctVoxelPath) -> VoxelIndex {
+        let cluster_path = {
+            let mut c_path = [VoxelClusterQuadrant::LowerLeftBack; VoxelTree::SUBS];
+            let mut i = 0;
+            while i < VoxelTree::SUBS {
+                c_path[i] = path[i];
+                i += 1;
+            }
+            c_path
+        };
+        let cluster_index = Self::traverse_cluster(cluster_path);
+        VoxelIndex {
+            cluster_index,
+            quadrant: path.last().copied().unwrap(),
+        }
+    }
+
+    pub const fn levels() -> usize {
+        Self::SUBS + 1
+    }
+
+    /// the L0 AABB, aka the "whole" space
+    pub const fn l0(&self) -> Aabb {
+        self.l0
+    }
+
+    pub const fn l1(&self) -> [Aabb; 8] {
+        self.l0.children()
+    }
+
+    /// Get the subdivided AABBs of the oct-tree at the given position.
+    ///
+    /// The `path` is traversed in the oct-tree, and the 8 quadrant AABBs are
+    /// returned.
+    ///
+    /// Panics if the length of `path` is greater than [`Self::SUBS`].
+    ///
+    /// See also [`Self::sub`].
+    pub const fn subs(&self, path: &[VoxelClusterQuadrant]) -> [Aabb; 8] {
+        debug_assert!(path.len() < Self::SUBS);
+        self.sub(path).children()
+    }
+
+    /// Get the subdivided AABB of the oct-tree at the given position.
+    ///
+    /// The `path` is traversed in the oct-tree, and the single current
+    /// quadrant AABB is returned.
+    ///
+    /// Panics if the length of `path` is greater than [`Self::SUBS`] `+ 1`.
+    ///
+    /// See also [`Self::subs`].
+    pub const fn sub(&self, path: &[VoxelClusterQuadrant]) -> Aabb {
+        debug_assert!(path.len() < Self::levels());
+        let mut top = self.l0;
+        let mut i = 0;
+        while i < path.len() {
+            let quadrant = path[i];
+            top = top.children()[quadrant.index()];
+            i += 1;
+        }
+        top
+    }
+
+    /// Voxel oct-tree centered around (0, 0, 0)
+    pub const fn new() -> Self {
+        Self::new_at(glam::Vec3::ZERO)
+    }
+
+    /// Voxel oct-tree centered around `center`
+    pub const fn new_at(center: glam::Vec3) -> Self {
+        Self {
+            l0: {
+                let min = glam::Vec3::splat(-Self::HALF_EDGE);
+                let max = glam::Vec3::splat(Self::HALF_EDGE);
+                Aabb(min, max).translate(center)
+            },
+        }
+    }
+
+    pub const fn translate(self, translate: glam::Vec3) -> Self {
+        Self {
+            l0: self.l0().translate(translate),
+        }
+    }
+
+    /// tests L0 and L1 aabb bounds
+    ///
+    /// this is a total of 9 aabb intersection tests: one being a trivial
+    /// 3x `Point-AABB` test, the remaining 8 being standard `triangle-AABB`.
+    ///
+    /// Returns the L0 [`cluster`](VoxelCluster), where each quadrant is L1.
+    pub fn coarse(&self, tri: &Triangle) -> VoxelCluster {
+        let mut quadrants = VoxelCluster::new();
+        if !self.l0.intersects_tri_whole(tri) {
             // tri is completely out of bounds
             return quadrants;
         }
+        let l1 = self.l1();
         let mut i = 0;
         while i < 8 {
-            let aabb = self.1[i];
+            let aabb = l1[i];
             if aabb.intersects_tri(tri) {
-                quadrants.add(Quadrant::from_index(i));
+                quadrants.add(VoxelClusterQuadrant::from_index(i));
             }
             i += 1;
         }
@@ -958,11 +1112,21 @@ impl OctTreeBounds {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default)]
+pub struct BufferedVoxelEntry {
+    pub reference: glam::Vec3,
+    pub voxel: VoxelIndex,
+}
+
+#[cfg(feature = "rayon")]
+pub type BufferedVoxeliserJob = BufferedRoutine<VoxelTree, BufferedVoxelEntry>;
+
 #[derive(Debug)]
 pub struct Voxeliser<'buffer> {
     buffer: &'buffer mut VoxelBuffer,
-    restore_grid: GridSpace,
-    oct_tree: OctTreeBounds,
+    oct_tree: VoxelTree,
+    #[cfg(feature = "rayon")]
+    par_job: LazyLock<BufferedVoxeliserJob>,
 }
 impl<'buffer> std::ops::DerefMut for Voxeliser<'buffer> {
     fn deref_mut(&mut self) -> &mut Self::Target {
@@ -977,37 +1141,125 @@ impl<'buffer> std::ops::Deref for Voxeliser<'buffer> {
     }
 }
 impl<'buffer> Voxeliser<'buffer> {
-    pub const fn resolution(&self) -> SpatialResolution {
-        self.restore_grid.resolution()
+    pub const fn new(buffer: &'buffer mut VoxelBuffer) -> Self {
+        Self {
+            buffer,
+            oct_tree: VoxelTree::new(),
+            par_job: LazyLock::new(|| BufferedRoutine::new(rayon::current_num_threads())),
+        }
     }
 
+    /// Voxelise a line by raymarching.
     pub fn line(&mut self, line: &impl Line) {
+        const GRID: GridSpace = VoxelBuffer::grid();
+
         let origin = line.origin();
-        {
-            let mut grid = self.restore_grid;
-            grid.translate_anchor(origin);
-            self.buffer.grid = grid;
-        }
         let length = line.axis_lengths().length();
-        let step = self.resolution().get() / length;
+        let step = 1.0 / length; // resolution always 1
+
         let mut t = 0.0;
         while t <= 1.0 {
             let sample = line.at(t) - origin;
-            self.buffer.set(sample, true);
+            self.buffer.add(VoxelIndex::from_point(sample, GRID));
             t += step;
         }
     }
 
-    pub fn triangle(&mut self, tri: &Triangle) {
-        let origin = tri.centroid();
-        {
-            let mut grid = self.restore_grid;
-            grid.translate_anchor(origin);
-            self.buffer.grid = grid;
+    fn test_level_impl(
+        reference: glam::Vec3,
+        tree: &VoxelTree,
+        tri: &Triangle,
+        index: usize,
+        mut path: OctVoxelPath,
+        buffer: &mut VoxelBuffer,
+    ) {
+        let subs = tree.subs(&path[..index]);
+        for (j, &aabb) in subs.iter().enumerate() {
+            if aabb.intersects_tri(&tri) {
+                let jq = VoxelClusterQuadrant::from_index(j);
+                if index == VoxelTree::SUBS {
+                    let voxel = VoxelTree::traverse_voxel(path);
+                    buffer.add(voxel);
+                } else {
+                    path[index + 1] = jq;
+                    Self::test_level_impl(reference, tree, tri, index, path, buffer);
+                }
+            }
         }
+    }
 
-        const THREADS: usize = VoxelBuffer::CLUSTERS_PER_AXIS as usize;
-        todo!()
+    const fn path_l1(l1: VoxelClusterQuadrant) -> OctVoxelPath {
+        let mut path = [VoxelClusterQuadrant::LowerLeftBack; VoxelTree::levels()];
+        path[0] = l1;
+        path
+    }
+
+    /// Voxelise a triangle by standard AABB intersection tests.
+    pub fn triangle(&mut self, tri: &Triangle) {
+        self.oct_tree.coarse(tri).iter().for_each(|quadrant| {
+            let path = Self::path_l1(quadrant);
+            Self::test_level_impl(tri.centroid(), &self.oct_tree, tri, 1, path, self.buffer);
+        });
+    }
+
+    #[cfg(feature = "rayon")]
+    /// Voxelise a triangle by parallelized AABB intersection tests.
+    pub fn triangles_par(&mut self, tris: &[Triangle]) {
+        use janus::jobs::buffered::WorkBuffers;
+        use rayon::iter::IntoParallelRefIterator;
+
+        // L0, L1 AABB tests
+        // returns touched L1 quadrants (up to 8)
+        // for a triangle, assuming:
+        // - one L1 quadrant intersects, worst-case is ~32k tests
+        // - all L1 quadrants intersect, worst-case is ~262k tests
+        let iter = tris
+            .par_iter()
+            .map(|tri| (*tri, self.oct_tree.coarse(tri)))
+            .filter_map(|(tri, vox)| vox.any().map(|vox| vox.par_iter_with(tri)))
+            .flatten();
+
+        let tree = self.oct_tree;
+        self.par_job
+            .dispatch_jobs(iter, |WorkBuffers { result, .. }, (tri, l1)| {
+                // L1 is alrady tested, tests begin from L2
+                let path = Self::path_l1(l1);
+                Self::test_level_impl_par(tri.centroid(), &tree, tri, 1, path, result);
+            });
+
+        self.par_job
+            .thread_buffers()
+            .buffers_mut()
+            .for_each(|buffer| {
+                buffer
+                    .result
+                    .drain(..)
+                    .for_each(|BufferedVoxelEntry { reference, voxel }| {})
+            });
+    }
+
+    #[cfg(feature = "rayon")]
+    fn test_level_impl_par(
+        reference: glam::Vec3,
+        tree: &VoxelTree,
+        tri: Triangle,
+        index: usize,
+        mut path: OctVoxelPath,
+        out: &mut Vec<BufferedVoxelEntry>,
+    ) {
+        let subs = tree.subs(&path[..index]);
+        for (j, &aabb) in subs.iter().enumerate() {
+            if aabb.intersects_tri(&tri) {
+                let jq = VoxelClusterQuadrant::from_index(j);
+                if index == VoxelTree::SUBS {
+                    let voxel = VoxelTree::traverse_voxel(path);
+                    out.push(BufferedVoxelEntry { reference, voxel });
+                } else {
+                    path[index + 1] = jq;
+                    Self::test_level_impl_par(reference, tree, tri, index + 1, path, out);
+                }
+            }
+        }
     }
 
     pub fn quad(&mut self, quad: &Quad) {
@@ -1020,11 +1272,6 @@ impl<'buffer> Voxeliser<'buffer> {
         todo!()
     }
 }
-impl<'buffer> Drop for Voxeliser<'buffer> {
-    fn drop(&mut self) {
-        self.buffer.grid = self.restore_grid;
-    }
-}
 
 #[cfg(test)]
 mod tests {
@@ -1034,14 +1281,15 @@ mod tests {
 
     #[test]
     fn voxelise_line() {
-        let mut buf = VoxelBuffer::new(SpatialResolution::new(1.0), GridAnchor::Center);
+        let mut buf = VoxelBuffer::new();
 
         const LINE_LEN: u32 = 12;
         // ((0,0,0), (12,0,0))
         let line = LineRay::new(glam::Vec3::ZERO, glam::Vec3::X * LINE_LEN as f32);
         buf.voxeliser().line(&line);
         for i in 0..LINE_LEN {
-            assert!(buf.get(Cell::new(i as i32, 0, 0)));
+            let cell = Cell::new(i as i32, 0, 0);
+            assert!(buf.get(VoxelIndex::from_cell(cell)));
         }
 
         const LINE_ORIGIN: u32 = 8;
@@ -1052,7 +1300,8 @@ mod tests {
         );
         buf.voxeliser().line(&line);
         for i in LINE_ORIGIN..(LINE_ORIGIN + LINE_LEN) {
-            assert!(buf.get(Cell::new(i as i32, 0, 0)));
+            let cell = Cell::new(i as i32, 0, 0);
+            assert!(buf.get(VoxelIndex::from_cell(cell)));
         }
     }
 }
