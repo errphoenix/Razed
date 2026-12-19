@@ -6,7 +6,10 @@ edition = "2024"
 [dependencies]
 glam = "=0.31.0"
 ethel = { path = "../../ethel", optional = true }
+janus = { path = "../../janus", optional = true , default-features = false, features = ["jobs"]}
+rayon = { version = "1.12.0", optional = true }
 
 [features]
-default = ["ethel"]
+default = ["ethel", "rayon"]
 ethel = ["dep:ethel"]
+rayon = ["dep:rayon", "dep:janus"]
